@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: ${{ (github.event.pull_request.head.repo.fork || github.actor == 'dependabot[bot]') && 'ubuntu-latest' || 'skycloak-ovh' }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
         with:

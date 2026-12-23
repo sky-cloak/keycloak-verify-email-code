@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   release:
-    runs-on: skycloak-ovh
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
         with:
