@@ -28,6 +28,7 @@ import org.keycloak.events.EventType;
 import org.keycloak.forms.login.LoginFormsProvider;
 import org.keycloak.http.HttpRequest;
 import org.keycloak.models.KeycloakSession;
+import org.keycloak.models.KeycloakSessionFactory;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.RequiredActionConfigModel;
 import org.keycloak.models.SingleUseObjectProvider;
@@ -323,7 +324,13 @@ final class VerifyEmailCodeRequiredActionTest {
                 return defaultValue(method.getReturnType());
             });
 
+            KeycloakSessionFactory sessionFactory = proxy(KeycloakSessionFactory.class, (proxy, method, args) -> switch (method.getName()) {
+                case "getProviderFactoriesStream" -> Stream.empty();
+                default -> defaultValue(method.getReturnType());
+            });
+
             KeycloakSession session = proxy(KeycloakSession.class, (proxy, method, args) -> switch (method.getName()) {
+                case "getKeycloakSessionFactory" -> sessionFactory;
                 case "singleUseObjects" -> singleUseStore;
                 case "getProvider" -> args[0] == EventStoreProvider.class ? eventStore : null;
                 case "getAllProviders" -> Set.of();
