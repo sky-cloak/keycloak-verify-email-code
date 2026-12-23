@@ -60,12 +60,45 @@ diagnostics() {
   docker logs "${KC_NAME}" 2>&1 | sed -E '/\bpassword\b|secret|token|authorization:|cookie|credential|code=|session_code/Id'
 }
 
+ALL_TESTS=(
+  "Signup success"
+  "Wrong code"
+  "Maximum tries"
+  "Expiry"
+  "Resend cooldown"
+  "Resend cap across sign-in sessions"
+  "French locale"
+)
+CURRENT_TEST=""
+PASSED_TESTS=()
+
+print_summary() {
+  local test_name status passed
+  echo
+  echo "=== SUMMARY (Keycloak ${KC_VERSION}) ==="
+  for test_name in "${ALL_TESTS[@]}"; do
+    status="NOT RUN"
+    if [[ "${test_name}" == "${CURRENT_TEST}" ]]; then
+      status="FAIL"
+    else
+      for passed in "${PASSED_TESTS[@]+"${PASSED_TESTS[@]}"}"; do
+        if [[ "${passed}" == "${test_name}" ]]; then
+          status="PASS"
+          break
+        fi
+      done
+    fi
+    echo "${status}: ${test_name}"
+  done
+}
+
 cleanup() {
   local rc=$?
   if (( rc != 0 )); then
     if [[ -n "${CURRENT_TEST:-}" ]]; then
       echo "FAIL: ${CURRENT_TEST}" >&2
     fi
+    print_summary >&2 || true
     diagnostics >&2 || true
   fi
   docker rm -f "${KC_NAME}" >/dev/null 2>&1 || true
@@ -406,12 +439,10 @@ curl -fsS -o /dev/null -X PUT \
 PASSWORD_PRIORITY=$(curl -fsS -H "Authorization: Bearer ${MTOK}" \
   "${BASE}/admin/realms/${REALM}/authentication/required-actions/UPDATE_PASSWORD" | jq -er '.priority')
 
-CURRENT_TEST=""
-PASSED_TESTS=()
 begin_test() {
   CURRENT_TEST="$1"
   echo
-  echo "=== TEST $(( ${#PASSED_TESTS[@]} + 1 ))/7: ${CURRENT_TEST} ==="
+  echo "=== TEST $(( ${#PASSED_TESTS[@]} + 1 ))/${#ALL_TESTS[@]}: ${CURRENT_TEST} ==="
 }
 pass_test() {
   echo "PASS: ${CURRENT_TEST}"
@@ -648,9 +679,5 @@ submit_verify_form "${WORK}/j7" "code" "${CODE7}"
   && pass "French flow verified email successfully" || fail "French flow failed verification"
 pass_test
 
-echo
-echo "=== SUMMARY (Keycloak ${KC_VERSION}) ==="
-for test_name in "${PASSED_TESTS[@]}"; do
-  echo "PASS: ${test_name}"
-done
+print_summary
 echo ">> ALL ${#PASSED_TESTS[@]} VERIFY-EMAIL-CODE INTEGRATION TESTS PASSED on Keycloak ${KC_VERSION}"
