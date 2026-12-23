@@ -47,7 +47,7 @@ public final class HourlySendLimiter {
         for (int slot = 0; slot < maxSendsPerHour; slot++) {
             String key = slotKey(realmId, userId, slot);
             if (store.putIfAbsent(key, VerifyEmailCodeSettings.SEND_WINDOW_SECONDS)) {
-                store.replace(key, Map.of(NOTE_SENT_AT, Long.toString(now)));
+                store.put(key, VerifyEmailCodeSettings.SEND_WINDOW_SECONDS, Map.of(NOTE_SENT_AT, Long.toString(now)));
                 return new Decision(true, 0L);
             }
         }

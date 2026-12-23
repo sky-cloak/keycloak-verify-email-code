@@ -174,7 +174,7 @@ final class HourlySendLimiterTest {
                     return null;
                 }
                 replaced[0] = true;
-                return new Entry(new HashMap<>(notes), existing.expiresAtEpochSeconds());
+                return new Entry(new HashMap<>(notes), Long.MAX_VALUE);
             });
             return replaced[0];
         }

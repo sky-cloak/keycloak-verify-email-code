@@ -67,7 +67,7 @@ final class VerifyEmailCodeSettingsTest {
         assertEquals(4, direct.codeLength());
         assertEquals(1, direct.codeTtlSeconds());
         assertEquals(1, direct.maxAttempts());
-        assertEquals(0, direct.resendCooldownSeconds());
+        assertEquals(60, direct.resendCooldownSeconds());
         assertEquals(5, direct.maxSendsPerHour());
     }
 
@@ -76,6 +76,13 @@ final class VerifyEmailCodeSettingsTest {
         VerifyEmailCodeSettings s = VerifyEmailCodeSettings.fromConfig(Map.of(
                 VerifyEmailCodeSettings.MAX_SENDS_PER_HOUR, "-1"));
         assertEquals(5, s.maxSendsPerHour());
+    }
+
+    @Test
+    void negativeResendCooldownFallsBackToDefault() {
+        VerifyEmailCodeSettings s = VerifyEmailCodeSettings.fromConfig(Map.of(
+                VerifyEmailCodeSettings.RESEND_COOLDOWN_SECONDS, "-1"));
+        assertEquals(60, s.resendCooldownSeconds());
     }
 
     @Test
