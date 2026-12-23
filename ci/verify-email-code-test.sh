@@ -324,12 +324,37 @@ kcadm create clients -r "${REALM}" -s clientId="${CLIENT}" -s enabled=true \
   -s publicClient=true -s standardFlowEnabled=true \
   -s 'redirectUris=["http://localhost/cb"]' -s 'webOrigins=["*"]' >/dev/null
 
-# Verify the required action is registered with exact id and display name.
-ACTION_JSON=$(curl -fsS -H "Authorization: Bearer ${MTOK}" \
-  "${BASE}/admin/realms/${REALM}/authentication/required-actions/skycloak-verify-email-code")
-ACTION_NAME=$(printf '%s' "${ACTION_JSON}" | jq -r '.name // empty')
-[[ "${ACTION_NAME}" == "Verify Email by Code (Skycloak)" ]] || {
-  echo "FAIL: expected required action name 'Verify Email by Code (Skycloak)', got '${ACTION_NAME}'" >&2
+# Register the custom required action in the realm when not yet registered, then verify its id and display name.
+ACTION_ID="skycloak-verify-email-code"
+EXPECTED_NAME="Verify Email by Code (Skycloak)"
+ACTION_JSON=$(curl -sS -w '\n%{http_code}' -H "Authorization: Bearer ${MTOK}" \
+  "${BASE}/admin/realms/${REALM}/authentication/required-actions/${ACTION_ID}")
+ACTION_HTTP=$(printf '%s' "${ACTION_JSON}" | tail -n1)
+ACTION_BODY=$(printf '%s' "${ACTION_JSON}" | sed '$d')
+if [[ "${ACTION_HTTP}" == "404" ]]; then
+  UNREG_JSON=$(curl -fsS -H "Authorization: Bearer ${MTOK}" \
+    "${BASE}/admin/realms/${REALM}/authentication/unregistered-required-actions")
+  UNREG_ENTRY=$(printf '%s' "${UNREG_JSON}" | jq -c --arg id "${ACTION_ID}" 'map(select(.providerId == $id)) | first // empty')
+  [[ -n "${UNREG_ENTRY}" ]] || {
+    echo "FAIL: required action '${ACTION_ID}' not found in unregistered-required-actions: ${UNREG_JSON}" >&2
+    docker logs "${KC_NAME}" 2>&1 | tail -60 >&2
+    exit 1
+  }
+  curl -fsS -o /dev/null -X POST \
+    -H "Authorization: Bearer ${MTOK}" \
+    -H "Content-Type: application/json" \
+    -d "${UNREG_ENTRY}" \
+    "${BASE}/admin/realms/${REALM}/authentication/register-required-action"
+  ACTION_BODY=$(curl -fsS -H "Authorization: Bearer ${MTOK}" \
+    "${BASE}/admin/realms/${REALM}/authentication/required-actions/${ACTION_ID}")
+elif [[ "${ACTION_HTTP}" != "200" ]]; then
+  echo "FAIL: unexpected HTTP ${ACTION_HTTP} fetching required action '${ACTION_ID}': ${ACTION_BODY}" >&2
+  docker logs "${KC_NAME}" 2>&1 | tail -60 >&2
+  exit 1
+fi
+ACTION_NAME=$(printf '%s' "${ACTION_BODY}" | jq -r '.name // empty')
+[[ "${ACTION_NAME}" == "${EXPECTED_NAME}" ]] || {
+  echo "FAIL: expected required action name '${EXPECTED_NAME}', got '${ACTION_NAME}'" >&2
   docker logs "${KC_NAME}" 2>&1 | tail -60 >&2
   exit 1
 }
