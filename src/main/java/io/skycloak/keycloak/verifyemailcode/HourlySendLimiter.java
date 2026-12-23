@@ -39,8 +39,13 @@ public final class HourlySendLimiter {
      * so refused resends do not consume an hourly send slot.
      */
     public Decision tryConsume(String realmId, String userId, int maxSendsPerHour) {
+        Reservation reservation = tryReserve(realmId, userId, maxSendsPerHour);
+        return new Decision(reservation.allowed(), reservation.retryAfterSeconds());
+    }
+
+    Reservation tryReserve(String realmId, String userId, int maxSendsPerHour) {
         if (maxSendsPerHour <= 0) {
-            return new Decision(true, 0L);
+            return new Reservation(true, 0L, null);
         }
         long now = clock.millis() / 1000L;
 
@@ -48,10 +53,16 @@ public final class HourlySendLimiter {
             String key = slotKey(realmId, userId, slot);
             if (store.putIfAbsent(key, VerifyEmailCodeSettings.SEND_WINDOW_SECONDS)) {
                 store.put(key, VerifyEmailCodeSettings.SEND_WINDOW_SECONDS, Map.of(NOTE_SENT_AT, Long.toString(now)));
-                return new Decision(true, 0L);
+                return new Reservation(true, 0L, key);
             }
         }
-        return new Decision(false, computeRetryAfterSeconds(realmId, userId, maxSendsPerHour, now));
+        return new Reservation(false, computeRetryAfterSeconds(realmId, userId, maxSendsPerHour, now), null);
+    }
+
+    void release(String slotKey) {
+        if (slotKey != null) {
+            store.remove(slotKey);
+        }
     }
 
     static String keyFor(String realmId, String userId) {
@@ -95,5 +106,8 @@ public final class HourlySendLimiter {
     }
 
     public record Decision(boolean allowed, long retryAfterSeconds) {
+    }
+
+    record Reservation(boolean allowed, long retryAfterSeconds, String slotKey) {
     }
 }

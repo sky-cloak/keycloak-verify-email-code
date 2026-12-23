@@ -120,6 +120,20 @@ final class HourlySendLimiterTest {
         assertEquals(3600L, blocked.retryAfterSeconds());
     }
 
+    @Test
+    void releaseFreesReservedSlotForRetry() {
+        MutableClock clock = new MutableClock(1_700_000_000L);
+        InMemorySingleUseStore store = new InMemorySingleUseStore(clock);
+        HourlySendLimiter limiter = new HourlySendLimiter(store, clock);
+
+        HourlySendLimiter.Reservation first = limiter.tryReserve("realm-a", "user-1", 1);
+        assertTrue(first.allowed());
+        assertFalse(limiter.tryReserve("realm-a", "user-1", 1).allowed());
+
+        limiter.release(first.slotKey());
+        assertTrue(limiter.tryReserve("realm-a", "user-1", 1).allowed());
+    }
+
     private static final class InMemorySingleUseStore implements SingleUseObjectProvider {
         private record Entry(Map<String, String> notes, long expiresAtEpochSeconds) {
         }
