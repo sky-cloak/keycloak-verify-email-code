@@ -19,6 +19,9 @@ import java.util.stream.Stream;
 import jakarta.ws.rs.core.MultivaluedHashMap;
 import jakarta.ws.rs.core.MultivaluedMap;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.keycloak.authentication.RequiredActionContext;
 import org.keycloak.email.EmailException;
 import org.keycloak.events.Event;
@@ -41,6 +44,7 @@ import org.keycloak.tracing.TracingProvider;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class VerifyEmailCodeRequiredActionTest {
@@ -269,21 +273,52 @@ final class VerifyEmailCodeRequiredActionTest {
         assertEquals(Boolean.TRUE, h.lastAttributes.get(VerifyEmailCodeRequiredAction.ATTR_CODE_ACTIVE));
     }
 
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = "   ")
+    void ignoresAssignedActionWhenEmailIsMissing(String email) {
+        TestHarness h = new TestHarness(true, false, email, Map.of());
+        h.requiredActions.add(VerifyEmailCodeRequiredActionFactory.PROVIDER_ID);
+
+        h.action.requiredActionChallenge(h.context());
+
+        assertTrue(h.ignored);
+        assertFalse(h.succeeded);
+        assertFalse(h.emailVerified);
+        assertTrue(h.sentCodes.isEmpty());
+        assertNull(h.lastTemplate);
+        assertTrue(h.events.isEmpty());
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = "   ")
+    void continuesWithoutVerificationWhenEmailIsRemovedBeforeResend(String email) {
+        TestHarness h = new TestHarness(true, false, "alice@example.test", Map.of());
+        h.action.requiredActionChallenge(h.context());
+        assertEquals(1, h.sentCodes.size());
+        h.email = email;
+        h.lastTemplate = null;
+        h.formParams.putSingle(VerifyEmailCodeRequiredAction.PARAM_RESEND, "true");
+
+        h.action.processAction(h.context());
+
+        assertTrue(h.succeeded);
+        assertFalse(h.ignored);
+        assertFalse(h.emailVerified);
+        assertEquals(1, h.sentCodes.size());
+        assertNull(h.lastTemplate);
+        assertEquals(1, h.events.size());
+    }
+
     @Test
-    void handlesMissingCodeMissingEmailAndSendFailure() {
+    void handlesMissingCodeAndSendFailure() {
         TestHarness h = new TestHarness(true, false, "alice@example.test", Map.of());
         h.action.requiredActionChallenge(h.context());
         h.formParams.putSingle(VerifyEmailCodeRequiredAction.PARAM_CODE, "   ");
         h.action.processAction(h.context());
         assertEquals(VerifyEmailCodeRequiredAction.MSG_MISSING_CODE, h.lastErrorKey);
         assertLastError(h, VerifyEmailCodeEvents.REASON_MISSING_CODE, h.sentCodes.get(0));
-
-        TestHarness noEmail = new TestHarness(true, false, "", Map.of());
-        noEmail.action.requiredActionChallenge(noEmail.context());
-        assertTrue(noEmail.sentCodes.isEmpty());
-        assertEquals(VerifyEmailCodeRequiredAction.MSG_MISSING_EMAIL, noEmail.lastErrorKey);
-        assertEquals(Boolean.FALSE, noEmail.lastAttributes.get(VerifyEmailCodeRequiredAction.ATTR_CODE_ACTIVE));
-        assertLastError(noEmail, VerifyEmailCodeEvents.REASON_MISSING_EMAIL, null);
 
         TestHarness failingMail = new TestHarness(true, false, "alice@example.test", Map.of());
         failingMail.failNextSend = true;
@@ -321,6 +356,7 @@ final class VerifyEmailCodeRequiredActionTest {
 
         boolean emailVerified;
         boolean succeeded;
+        boolean ignored;
         boolean failNextSend;
         String lastTemplate;
         String lastErrorKey;
@@ -500,6 +536,10 @@ final class VerifyEmailCodeRequiredActionTest {
                 case "getConfig" -> configModel;
                 case "form" -> form;
                 case "challenge" -> null;
+                case "ignore" -> {
+                    ignored = true;
+                    yield null;
+                }
                 case "success" -> {
                     succeeded = true;
                     yield null;
