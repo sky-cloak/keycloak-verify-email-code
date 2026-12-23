@@ -1,8 +1,6 @@
 package io.skycloak.keycloak.verifyemailcode;
 
 import java.time.Clock;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -13,11 +11,15 @@ import org.keycloak.models.SingleUseObjectProvider;
  * Server-wide hourly send cap per user, backed by Keycloak's {@link SingleUseObjectProvider}.
  * Because entries are keyed by realm and user id rather than authentication session,
  * restarting sign-in does not reset the counter.
+ *
+ * <p>Each send reserves one of {@code maxSendsPerHour} slot keys atomically with
+ * {@link SingleUseObjectProvider#putIfAbsent(String, long)} so parallel requests across
+ * authentication sessions cannot bypass the cap.
  */
 public final class HourlySendLimiter {
 
     static final String KEY_PREFIX = "skycloak-vec-send:";
-    static final String NOTE_TIMESTAMPS = "ts";
+    static final String NOTE_SENT_AT = "ts";
 
     private final SingleUseObjectProvider store;
     private final Clock clock;
@@ -32,27 +34,24 @@ public final class HourlySendLimiter {
     }
 
     /**
-     * Checks whether a send is allowed for the user inside the one-hour sliding window and
-     * records it if allowed. Callers should check resend cooldown before calling this method
+     * Atomically reserves a send slot for the user inside the one-hour window.
+     * Callers should check resend cooldown before calling this method
      * so refused resends do not consume an hourly send slot.
      */
     public Decision tryConsume(String realmId, String userId, int maxSendsPerHour) {
         if (maxSendsPerHour <= 0) {
             return new Decision(true, 0L);
         }
-        String key = keyFor(realmId, userId);
         long now = clock.millis() / 1000L;
 
-        List<Long> existing = parse(store.get(key));
-        SlidingWindowLimiter.Decision decision = SlidingWindowLimiter.evaluate(
-                existing, now, VerifyEmailCodeSettings.SEND_WINDOW_SECONDS, maxSendsPerHour);
-
-        if (decision.allowed()) {
-            Map<String, String> notes = Map.of(NOTE_TIMESTAMPS, serialize(decision.timestamps()));
-            store.remove(key);
-            store.put(key, VerifyEmailCodeSettings.SEND_WINDOW_SECONDS, notes);
+        for (int slot = 0; slot < maxSendsPerHour; slot++) {
+            String key = slotKey(realmId, userId, slot);
+            if (store.putIfAbsent(key, VerifyEmailCodeSettings.SEND_WINDOW_SECONDS)) {
+                store.replace(key, Map.of(NOTE_SENT_AT, Long.toString(now)));
+                return new Decision(true, 0L);
+            }
         }
-        return new Decision(decision.allowed(), decision.retryAfterSeconds());
+        return new Decision(false, computeRetryAfterSeconds(realmId, userId, maxSendsPerHour, now));
     }
 
     static String keyFor(String realmId, String userId) {
@@ -61,38 +60,38 @@ public final class HourlySendLimiter {
         return KEY_PREFIX + realm + ":" + user;
     }
 
-    private static List<Long> parse(Map<String, String> notes) {
-        if (notes == null) {
-            return List.of();
-        }
-        String raw = notes.get(NOTE_TIMESTAMPS);
-        if (raw == null || raw.isBlank()) {
-            return List.of();
-        }
-        List<Long> out = new ArrayList<>();
-        for (String part : raw.split(",")) {
-            String trimmed = part.trim();
-            if (trimmed.isEmpty()) {
-                continue;
-            }
-            try {
-                out.add(Long.parseLong(trimmed));
-            } catch (NumberFormatException ignored) {
-                // Skip a corrupt entry rather than blocking the user indefinitely.
-            }
-        }
-        return out;
+    static String slotKey(String realmId, String userId, int slot) {
+        return keyFor(realmId, userId) + ":" + slot;
     }
 
-    private static String serialize(List<Long> timestamps) {
-        StringBuilder sb = new StringBuilder();
-        for (Long ts : timestamps) {
-            if (sb.length() > 0) {
-                sb.append(',');
+    private long computeRetryAfterSeconds(String realmId, String userId, int maxSendsPerHour, long now) {
+        long cutoff = now - VerifyEmailCodeSettings.SEND_WINDOW_SECONDS;
+        Long oldest = null;
+        for (int slot = 0; slot < maxSendsPerHour; slot++) {
+            Long sentAt = parseTimestamp(store.get(slotKey(realmId, userId, slot)));
+            if (sentAt != null && sentAt > cutoff && (oldest == null || sentAt < oldest)) {
+                oldest = sentAt;
             }
-            sb.append(ts);
         }
-        return sb.toString();
+        if (oldest == null) {
+            return VerifyEmailCodeSettings.SEND_WINDOW_SECONDS;
+        }
+        return Math.max(1L, (oldest + VerifyEmailCodeSettings.SEND_WINDOW_SECONDS) - now);
+    }
+
+    private static Long parseTimestamp(Map<String, String> notes) {
+        if (notes == null) {
+            return null;
+        }
+        String raw = notes.get(NOTE_SENT_AT);
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return Long.parseLong(raw.trim());
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
     }
 
     public record Decision(boolean allowed, long retryAfterSeconds) {

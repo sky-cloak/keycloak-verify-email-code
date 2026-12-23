@@ -37,7 +37,7 @@ public record VerifyEmailCodeSettings(
         codeTtlSeconds = Math.max(1, codeTtlSeconds);
         maxAttempts = Math.max(1, maxAttempts);
         resendCooldownSeconds = Math.max(0, resendCooldownSeconds);
-        maxSendsPerHour = Math.max(0, maxSendsPerHour);
+        maxSendsPerHour = maxSendsPerHour < 0 ? DEFAULT_MAX_SENDS_PER_HOUR : maxSendsPerHour;
     }
 
     public static VerifyEmailCodeSettings defaults() {
@@ -50,7 +50,7 @@ public record VerifyEmailCodeSettings(
         int codeTtlSeconds = parsePositive(c.get(CODE_TTL_SECONDS), DEFAULT_CODE_TTL_SECONDS);
         int maxAttempts = parsePositive(c.get(MAX_ATTEMPTS), DEFAULT_MAX_ATTEMPTS);
         int resendCooldownSeconds = parseNonNegative(c.get(RESEND_COOLDOWN_SECONDS), DEFAULT_RESEND_COOLDOWN_SECONDS);
-        int maxSendsPerHour = parseNonNegative(c.get(MAX_SENDS_PER_HOUR), DEFAULT_MAX_SENDS_PER_HOUR);
+        int maxSendsPerHour = parseNonNegativeOrDefault(c.get(MAX_SENDS_PER_HOUR), DEFAULT_MAX_SENDS_PER_HOUR);
         return new VerifyEmailCodeSettings(
                 codeLength,
                 codeTtlSeconds,
@@ -86,6 +86,11 @@ public record VerifyEmailCodeSettings(
     private static int parseNonNegative(String value, int fallback) {
         int parsed = parseInt(value, fallback);
         return Math.max(0, parsed);
+    }
+
+    private static int parseNonNegativeOrDefault(String value, int fallback) {
+        int parsed = parseInt(value, fallback);
+        return parsed < 0 ? fallback : parsed;
     }
 
     private static int clamp(int value, int min, int max) {
