@@ -34,7 +34,36 @@ WORK="$(mktemp -d)"
 
 [[ -f "${JAR}" ]] || { echo "ERROR: ${JAR} missing - run mvn -Dkeycloak.version=${KC_VERSION} package" >&2; exit 1; }
 
+# Keep session URLs, cookie values and form data out of the failure report.
+diagnostics() {
+  if [[ -s "${LAST_HDR:-}" ]]; then
+    echo ">> Response headers"
+    perl -ne '
+      s/\r//g;
+      if (/^HTTP\/|^(?:content-type|content-length|cache-control|date):/i) { print }
+      elsif (/^location:/i) { s/\?.*/?[redacted]/; print }
+      elsif (/^([^:]+):/) { print "$1: [redacted]\n" }
+    ' "${LAST_HDR}"
+  fi
+  if [[ -s "${LAST_BODY:-}" ]]; then
+    echo ">> Page preview"
+    perl -0777 -ne '
+      s{<(script|style)\b.*?</\1>}{}gis;
+      s{<form\b[^>]*\bid="([\w-]+)"[^>]*>}{ Form: $1 }gi;
+      s/<[^>]+>/ /g;
+      s/\s+/ /g;
+      s/\b\d{4,10}\b/[redacted]/g;
+      print substr($_, 0, 1200), "\n";
+    ' "${LAST_BODY}"
+  fi
+  echo ">> Keycloak log"
+  docker logs "${KC_NAME}" 2>&1 | sed -E '/\bpassword\b|secret|token|authorization:|cookie|credential|code=|session_code/Id'
+}
+
 cleanup() {
+  if (( $? != 0 )); then
+    diagnostics >&2 || true
+  fi
   docker rm -f "${KC_NAME}" >/dev/null 2>&1 || true
   docker rm -f "${MAIL_NAME}" >/dev/null 2>&1 || true
   docker network rm "${NET_NAME}" >/dev/null 2>&1 || true
@@ -122,8 +151,7 @@ mh_latest_code() {
     }
   ')
   [[ -n "${code}" ]] || {
-    echo "FAIL: no ${digits}-digit code found in latest email:" >&2
-    printf '%s\n' "${msg}" | head -40 >&2
+    echo "FAIL: no ${digits}-digit code found in latest email" >&2
     return 1
   }
   printf '%s' "${code}"
@@ -174,8 +202,8 @@ set_action_config() {
   refresh_admin_token
   current=$(curl -fsS -H "Authorization: Bearer ${MTOK}" \
     "${BASE}/admin/realms/${REALM}/authentication/required-actions/skycloak-verify-email-code")
-  updated=$(printf '%s' "${current}" | jq --argjson cfg "${cfg_json}" \
-    '.enabled = true | .defaultAction = false | .config = $cfg')
+  updated=$(printf '%s' "${current}" | jq --argjson priority "${PASSWORD_PRIORITY}" --argjson cfg "${cfg_json}" \
+    '.enabled = true | .defaultAction = false | .priority = ($priority - 1) | .config = $cfg')
   curl -fsS -o /dev/null -X PUT \
     -H "Authorization: Bearer ${MTOK}" \
     -H "Content-Type: application/json" \
@@ -232,11 +260,11 @@ start_auth_url() {
 
 login_to_code_page() {
   local jar="$1" username="$2" password="$3" state="$4" extra="${5:-}"
-  local page action
+  local action
   gen_pkce
-  page=$(curl -fsS -L -c "${jar}" -b "${jar}" "$(start_auth_url "${state}" "${extra}")")
-  action=$(extract_form_action "${page}" "kc-form-login")
-  [[ -n "${action}" ]] || { echo "FAIL: login form not found" >&2; printf '%s\n' "${page}" | head -40 >&2; return 1; }
+  curl --fail-with-body -sS -D "${LAST_HDR}" -o "${LAST_BODY}" -L -c "${jar}" -b "${jar}" "$(start_auth_url "${state}" "${extra}")"
+  action=$(extract_form_action "$(cat "${LAST_BODY}")" "kc-form-login")
+  [[ -n "${action}" ]] || { echo "FAIL: login form not found" >&2; return 1; }
   : > "${LAST_HDR}"
   curl -sS -c "${jar}" -b "${jar}" -D "${LAST_HDR}" -o "${LAST_BODY}" -L --max-redirs 5 \
     --data-urlencode "username=${username}" \
@@ -248,7 +276,7 @@ submit_verify_form() {
   local jar="$1" mode="$2" value="${3:-}"
   local action
   action=$(extract_form_action "$(cat "${LAST_BODY}")" "kc-verify-email-code-form")
-  [[ -n "${action}" ]] || { echo "FAIL: verify-email-code form not found" >&2; head -40 "${LAST_BODY}" >&2; return 1; }
+  [[ -n "${action}" ]] || { echo "FAIL: verify-email-code form not found" >&2; return 1; }
   : > "${LAST_HDR}"
   LAST_CODE=""
   if [[ "${mode}" == "resend" ]]; then
@@ -260,6 +288,10 @@ submit_verify_form() {
       --data-urlencode "code=${value}" \
       "${action}"
   fi
+  read_redirect_code
+}
+
+read_redirect_code() {
   LAST_CODE=$(grep -i '^location:' "${LAST_HDR}" | tr -d '\r' | sed -n 's/.*[?&]code=\([^&]*\).*/\1/p' | head -1 || true)
 }
 
@@ -305,7 +337,7 @@ for _ in $(seq 1 90); do
   fi
   sleep 3
 done
-[[ -n "${ready}" ]] || { echo "FAIL: Keycloak ${KC_VERSION} did not become ready" >&2; docker logs "${KC_NAME}" 2>&1 | tail -80 >&2; exit 1; }
+[[ -n "${ready}" ]] || { echo "FAIL: Keycloak ${KC_VERSION} did not become ready" >&2; exit 1; }
 kcadm update realms/master -s sslRequired=NONE >/dev/null
 refresh_admin_token
 
@@ -337,7 +369,6 @@ if [[ "${ACTION_HTTP}" == "404" ]]; then
   UNREG_ENTRY=$(printf '%s' "${UNREG_JSON}" | jq -c --arg id "${ACTION_ID}" 'map(select(.providerId == $id)) | first // empty')
   [[ -n "${UNREG_ENTRY}" ]] || {
     echo "FAIL: required action '${ACTION_ID}' not found in unregistered-required-actions: ${UNREG_JSON}" >&2
-    docker logs "${KC_NAME}" 2>&1 | tail -60 >&2
     exit 1
   }
   curl -fsS -o /dev/null -X POST \
@@ -349,13 +380,11 @@ if [[ "${ACTION_HTTP}" == "404" ]]; then
     "${BASE}/admin/realms/${REALM}/authentication/required-actions/${ACTION_ID}")
 elif [[ "${ACTION_HTTP}" != "200" ]]; then
   echo "FAIL: unexpected HTTP ${ACTION_HTTP} fetching required action '${ACTION_ID}': ${ACTION_BODY}" >&2
-  docker logs "${KC_NAME}" 2>&1 | tail -60 >&2
   exit 1
 fi
 ACTION_NAME=$(printf '%s' "${ACTION_BODY}" | jq -r '.name // empty')
 [[ "${ACTION_NAME}" == "${EXPECTED_NAME}" ]] || {
   echo "FAIL: expected required action name '${EXPECTED_NAME}', got '${ACTION_NAME}'" >&2
-  docker logs "${KC_NAME}" 2>&1 | tail -60 >&2
   exit 1
 }
 
@@ -369,9 +398,12 @@ curl -fsS -o /dev/null -X PUT \
   -d "${BUILTIN_VE_OFF}" \
   "${BASE}/admin/realms/${REALM}/authentication/required-actions/VERIFY_EMAIL"
 
-FAILED=0
+# Keycloak 26.7+ queues Update Password at signup. Verify email first.
+PASSWORD_PRIORITY=$(curl -fsS -H "Authorization: Bearer ${MTOK}" \
+  "${BASE}/admin/realms/${REALM}/authentication/required-actions/UPDATE_PASSWORD" | jq -er '.priority')
+
 pass() { echo "   PASS: $*"; }
-fail() { echo "   FAIL: $*" >&2; FAILED=1; }
+fail() { echo "   FAIL: $*" >&2; exit 1; }
 
 # ---------------------------------------------------------------------------
 # TEST 1: Signup success (default settings)
@@ -381,20 +413,24 @@ echo "=== TEST 1: signup success (default settings, PKCE, emailVerified, events)
 set_action_config '{"code-length":"6","code-ttl-seconds":"600","max-attempts":"5","resend-cooldown-seconds":"60","max-sends-per-hour":"5"}'
 mh_clear
 gen_pkce
-LOGIN_PAGE=$(curl -fsS -L -c "${WORK}/j1" -b "${WORK}/j1" "$(start_auth_url "s1")")
-REG_URL=$(extract_register_url "${LOGIN_PAGE}")
-[[ -n "${REG_URL}" ]] || { fail "registration link missing on login page"; exit 1; }
+curl --fail-with-body -sS -D "${LAST_HDR}" -o "${LAST_BODY}" -L -c "${WORK}/j1" -b "${WORK}/j1" "$(start_auth_url "s1")"
+REG_URL=$(extract_register_url "$(cat "${LAST_BODY}")")
+[[ -n "${REG_URL}" ]] || fail "registration link missing on login page"
 [[ "${REG_URL}" == http* ]] || REG_URL="${BASE}${REG_URL}"
-REG_PAGE=$(curl -fsS -L -c "${WORK}/j1" -b "${WORK}/j1" "${REG_URL}")
-REG_ACTION=$(extract_form_action "${REG_PAGE}" "kc-register-form")
-[[ -n "${REG_ACTION}" ]] || { fail "registration form not found"; exit 1; }
+curl --fail-with-body -sS -D "${LAST_HDR}" -o "${LAST_BODY}" -L -c "${WORK}/j1" -b "${WORK}/j1" "${REG_URL}"
+REG_ACTION=$(extract_form_action "$(cat "${LAST_BODY}")" "kc-register-form")
+[[ -n "${REG_ACTION}" ]] || fail "registration form not found"
+SIGNUP_PASSWORD=$(openssl rand -hex 20)
+PASSWORD_FIELDS=()
+if grep -q 'name="password"' "${LAST_BODY}"; then
+  PASSWORD_FIELDS=(--data-urlencode "password=${SIGNUP_PASSWORD}" --data-urlencode "password-confirm=${SIGNUP_PASSWORD}")
+fi
 curl -sS -c "${WORK}/j1" -b "${WORK}/j1" -D "${LAST_HDR}" -o "${LAST_BODY}" -L --max-redirs 5 \
   --data-urlencode "firstName=Alice" \
   --data-urlencode "lastName=Signup" \
   --data-urlencode "email=alice-signup@example.test" \
   --data-urlencode "username=alice-signup" \
-  --data-urlencode "password=TestPassword123!" \
-  --data-urlencode "password-confirm=TestPassword123!" \
+  "${PASSWORD_FIELDS[@]}" \
   "${REG_ACTION}"
 
 if grep -q 'kc-verify-email-code-form' "${LAST_BODY}"; then
@@ -405,6 +441,15 @@ fi
 
 CODE1=$(mh_latest_code 1 6)
 submit_verify_form "${WORK}/j1" "code" "${CODE1}"
+if (( ${#PASSWORD_FIELDS[@]} == 0 )); then
+  PASSWORD_ACTION=$(extract_form_action "$(cat "${LAST_BODY}")" "kc-passwd-update-form")
+  [[ -n "${PASSWORD_ACTION}" ]] || fail "password setup missing after email verification"
+  curl -sS -c "${WORK}/j1" -b "${WORK}/j1" -D "${LAST_HDR}" -o "${LAST_BODY}" \
+    --data-urlencode "password-new=${SIGNUP_PASSWORD}" \
+    --data-urlencode "password-confirm=${SIGNUP_PASSWORD}" \
+    "${PASSWORD_ACTION}"
+  read_redirect_code
+fi
 if [[ -n "${LAST_CODE}" ]]; then
   TOK=$(exchange_code "${LAST_CODE}" "${VERIFIER}")
   echo "${TOK}" | jq -e '.access_token' >/dev/null && pass "signup code exchanged for access_token" || fail "no access_token after signup"
@@ -588,10 +633,4 @@ submit_verify_form "${WORK}/j7" "code" "${CODE7}"
   && pass "French flow verified email successfully" || fail "French flow failed verification"
 
 echo
-if [[ "${FAILED}" -eq 0 ]]; then
-  echo ">> ALL VERIFY-EMAIL-CODE INTEGRATION TESTS PASSED on Keycloak ${KC_VERSION}"
-else
-  echo ">> FAILURES on Keycloak ${KC_VERSION}" >&2
-  docker logs "${KC_NAME}" 2>&1 | tail -100 >&2
-  exit 1
-fi
+echo ">> ALL VERIFY-EMAIL-CODE INTEGRATION TESTS PASSED on Keycloak ${KC_VERSION}"

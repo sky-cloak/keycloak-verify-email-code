@@ -84,6 +84,9 @@ mvn -Dkeycloak.version=26.8.2 clean verify
 4. Enable **Verify Email by Code (Skycloak)** (`skycloak-verify-email-code`).
 5. Disable the built-in **Verify Email** (`VERIFY_EMAIL`) required action so users are not
    prompted twice.
+6. Move **Verify Email by Code (Skycloak)** above **Update Password** in the required actions
+   list. Starting with Keycloak 26.7, the default registration flow defers password setup
+   when **Verify email** is on. This order makes users verify their email before setting a password.
 
 ## Configuration
 
