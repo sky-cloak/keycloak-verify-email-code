@@ -60,8 +60,45 @@ diagnostics() {
   docker logs "${KC_NAME}" 2>&1 | sed -E '/\bpassword\b|secret|token|authorization:|cookie|credential|code=|session_code/Id'
 }
 
+ALL_TESTS=(
+  "Signup success"
+  "Wrong code"
+  "Maximum tries"
+  "Expiry"
+  "Resend cooldown"
+  "Resend cap across sign-in sessions"
+  "French locale"
+)
+CURRENT_TEST=""
+PASSED_TESTS=()
+
+print_summary() {
+  local test_name status passed
+  echo
+  echo "=== SUMMARY (Keycloak ${KC_VERSION}) ==="
+  for test_name in "${ALL_TESTS[@]}"; do
+    status="NOT RUN"
+    if [[ "${test_name}" == "${CURRENT_TEST}" ]]; then
+      status="FAIL"
+    else
+      for passed in "${PASSED_TESTS[@]+"${PASSED_TESTS[@]}"}"; do
+        if [[ "${passed}" == "${test_name}" ]]; then
+          status="PASS"
+          break
+        fi
+      done
+    fi
+    echo "${status}: ${test_name}"
+  done
+}
+
 cleanup() {
-  if (( $? != 0 )); then
+  local rc=$?
+  if (( rc != 0 )); then
+    if [[ -n "${CURRENT_TEST:-}" ]]; then
+      echo "FAIL: ${CURRENT_TEST}" >&2
+    fi
+    print_summary >&2 || true
     diagnostics >&2 || true
   fi
   docker rm -f "${KC_NAME}" >/dev/null 2>&1 || true
@@ -402,14 +439,23 @@ curl -fsS -o /dev/null -X PUT \
 PASSWORD_PRIORITY=$(curl -fsS -H "Authorization: Bearer ${MTOK}" \
   "${BASE}/admin/realms/${REALM}/authentication/required-actions/UPDATE_PASSWORD" | jq -er '.priority')
 
+begin_test() {
+  CURRENT_TEST="$1"
+  echo
+  echo "=== TEST $(( ${#PASSED_TESTS[@]} + 1 ))/${#ALL_TESTS[@]}: ${CURRENT_TEST} ==="
+}
+pass_test() {
+  echo "PASS: ${CURRENT_TEST}"
+  PASSED_TESTS+=("${CURRENT_TEST}")
+  CURRENT_TEST=""
+}
 pass() { echo "   PASS: $*"; }
 fail() { echo "   FAIL: $*" >&2; exit 1; }
 
 # ---------------------------------------------------------------------------
 # TEST 1: Signup success (default settings)
 # ---------------------------------------------------------------------------
-echo
-echo "=== TEST 1: signup success (default settings, PKCE, emailVerified, events) ==="
+begin_test "Signup success"
 set_action_config '{"code-length":"6","code-ttl-seconds":"600","max-attempts":"5","resend-cooldown-seconds":"60","max-sends-per-hour":"5"}'
 mh_clear
 gen_pkce
@@ -465,12 +511,12 @@ echo "${EV1}" | jq -e '.[] | select(.type=="SEND_VERIFY_EMAIL" and .details.acti
 echo "${EV1}" | jq -e '.[] | select(.type=="VERIFY_EMAIL" and .details.action=="skycloak-verify-email-code")' >/dev/null \
   && pass "VERIFY_EMAIL event recorded with action detail" || fail "missing VERIFY_EMAIL event"
 echo "${EV1}" | grep -q "${CODE1}" && fail "plain verification code leaked into events!" || pass "plain code absent from events"
+pass_test
 
 # ---------------------------------------------------------------------------
 # TEST 2: Wrong code
 # ---------------------------------------------------------------------------
-echo
-echo "=== TEST 2: wrong code ==="
+begin_test "Wrong code"
 set_action_config '{"code-length":"6","code-ttl-seconds":"600","max-attempts":"5","resend-cooldown-seconds":"0","max-sends-per-hour":"20"}'
 create_unverified_user "wrong-user" "wrong-user@example.test" "TestPassword123!"
 mh_clear
@@ -492,12 +538,12 @@ echo "${EV2}" | grep -q "${CODE2}" && fail "plain verification code leaked into 
 submit_verify_form "${WORK}/j2" "code" "${CODE2}"
 [[ -n "${LAST_CODE}" ]] && [[ "$(get_user_verified "wrong-user")" == "true" ]] \
   && pass "valid code accepted after wrong attempt" || fail "valid code failed after wrong attempt"
+pass_test
 
 # ---------------------------------------------------------------------------
 # TEST 3: Maximum tries
 # ---------------------------------------------------------------------------
-echo
-echo "=== TEST 3: maximum tries ==="
+begin_test "Maximum tries"
 set_action_config '{"code-length":"6","code-ttl-seconds":"600","max-attempts":"3","resend-cooldown-seconds":"0","max-sends-per-hour":"20"}'
 create_unverified_user "maxtries-user" "maxtries-user@example.test" "TestPassword123!"
 mh_clear
@@ -520,12 +566,12 @@ submit_verify_form "${WORK}/j3" "code" "${CODE3}"
 EV3=$(fetch_events)
 echo "${EV3}" | jq -e '.[] | select(.type=="VERIFY_EMAIL_ERROR" and .details.action=="skycloak-verify-email-code" and .details.reason=="max_attempts")' >/dev/null \
   && pass "VERIFY_EMAIL_ERROR(max_attempts) recorded" || fail "missing VERIFY_EMAIL_ERROR(max_attempts)"
+pass_test
 
 # ---------------------------------------------------------------------------
 # TEST 4: Expiry
 # ---------------------------------------------------------------------------
-echo
-echo "=== TEST 4: expiry ==="
+begin_test "Expiry"
 set_action_config '{"code-length":"6","code-ttl-seconds":"2","max-attempts":"5","resend-cooldown-seconds":"0","max-sends-per-hour":"20"}'
 create_unverified_user "expiry-user" "expiry-user@example.test" "TestPassword123!"
 mh_clear
@@ -549,12 +595,12 @@ CODE4B=$(mh_latest_code 2 6)
 submit_verify_form "${WORK}/j4" "code" "${CODE4B}"
 [[ -n "${LAST_CODE}" ]] && [[ "$(get_user_verified "expiry-user")" == "true" ]] \
   && pass "resent code after expiry verifies user" || fail "resent code after expiry failed"
+pass_test
 
 # ---------------------------------------------------------------------------
 # TEST 5: Cooldown
 # ---------------------------------------------------------------------------
-echo
-echo "=== TEST 5: resend cooldown ==="
+begin_test "Resend cooldown"
 set_action_config '{"code-length":"6","code-ttl-seconds":"600","max-attempts":"5","resend-cooldown-seconds":"30","max-sends-per-hour":"20"}'
 create_unverified_user "cooldown-user" "cooldown-user@example.test" "TestPassword123!"
 mh_clear
@@ -572,12 +618,12 @@ grep -q 'seconds before requesting another code.' "${LAST_BODY}" \
 EV5=$(fetch_events)
 echo "${EV5}" | jq -e '.[] | select(.type=="VERIFY_EMAIL_ERROR" and .details.action=="skycloak-verify-email-code" and .details.reason=="cooldown")' >/dev/null \
   && pass "VERIFY_EMAIL_ERROR(cooldown) recorded" || fail "missing VERIFY_EMAIL_ERROR(cooldown)"
+pass_test
 
 # ---------------------------------------------------------------------------
 # TEST 6: Resend cap (server-wide per user per hour)
 # ---------------------------------------------------------------------------
-echo
-echo "=== TEST 6: resend cap across sign-in sessions ==="
+begin_test "Resend cap across sign-in sessions"
 set_action_config '{"code-length":"6","code-ttl-seconds":"600","max-attempts":"5","resend-cooldown-seconds":"0","max-sends-per-hour":"2"}'
 create_unverified_user "cap-user" "cap-user@example.test" "TestPassword123!"
 mh_clear
@@ -604,12 +650,12 @@ grep -q 'Too many codes were sent recently.' "${LAST_BODY}" \
 EV6=$(fetch_events)
 echo "${EV6}" | jq -e '.[] | select(.type=="VERIFY_EMAIL_ERROR" and .details.action=="skycloak-verify-email-code" and .details.reason=="send_cap_reached")' >/dev/null \
   && pass "VERIFY_EMAIL_ERROR(send_cap_reached) recorded" || fail "missing VERIFY_EMAIL_ERROR(send_cap_reached)"
+pass_test
 
 # ---------------------------------------------------------------------------
 # TEST 7: French locale
 # ---------------------------------------------------------------------------
-echo
-echo "=== TEST 7: French locale (page and email) ==="
+begin_test "French locale"
 set_action_config '{"code-length":"6","code-ttl-seconds":"600","max-attempts":"5","resend-cooldown-seconds":"0","max-sends-per-hour":"20"}'
 create_unverified_user "french-user" "french-user@example.test" "TestPassword123!" "fr"
 mh_clear
@@ -631,6 +677,7 @@ CODE7=$(mh_latest_code 1 6)
 submit_verify_form "${WORK}/j7" "code" "${CODE7}"
 [[ -n "${LAST_CODE}" ]] && [[ "$(get_user_verified "french-user")" == "true" ]] \
   && pass "French flow verified email successfully" || fail "French flow failed verification"
+pass_test
 
-echo
-echo ">> ALL VERIFY-EMAIL-CODE INTEGRATION TESTS PASSED on Keycloak ${KC_VERSION}"
+print_summary
+echo ">> ALL ${#PASSED_TESTS[@]} VERIFY-EMAIL-CODE INTEGRATION TESTS PASSED on Keycloak ${KC_VERSION}"
