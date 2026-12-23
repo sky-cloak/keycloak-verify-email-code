@@ -58,6 +58,14 @@ final class VerifyEmailCodeRequiredActionTest {
         TestHarness onVerified = new TestHarness(true, true, "alice@example.test", Map.of());
         onVerified.action.evaluateTriggers(onVerified.context());
         assertTrue(onVerified.requiredActions.isEmpty());
+
+        TestHarness onMissingEmail = new TestHarness(true, false, "   ", Map.of());
+        onMissingEmail.action.evaluateTriggers(onMissingEmail.context());
+        assertTrue(onMissingEmail.requiredActions.isEmpty());
+
+        TestHarness onNullEmail = new TestHarness(true, false, null, Map.of());
+        onNullEmail.action.evaluateTriggers(onNullEmail.context());
+        assertTrue(onNullEmail.requiredActions.isEmpty());
     }
 
     @Test
@@ -183,7 +191,82 @@ final class VerifyEmailCodeRequiredActionTest {
         restarted.action.requiredActionChallenge(restarted.context());
         assertEquals(2, restarted.sentCodes.size());
         assertEquals(VerifyEmailCodeRequiredAction.MSG_SEND_CAP_REACHED, restarted.lastErrorKey);
+        assertEquals(Boolean.FALSE, restarted.lastAttributes.get(VerifyEmailCodeRequiredAction.ATTR_CODE_ACTIVE));
         assertLastError(restarted, VerifyEmailCodeEvents.REASON_SEND_CAP_REACHED, restarted.sentCodes.get(0));
+    }
+
+    @Test
+    void emailChangeRefusesOldCodeAndReissuesInChallengeAndResend() {
+        Map<String, String> config = Map.of(
+                VerifyEmailCodeSettings.RESEND_COOLDOWN_SECONDS, "60",
+                VerifyEmailCodeSettings.MAX_SENDS_PER_HOUR, "5");
+        TestHarness h = new TestHarness(true, false, "alice@example.test", config);
+        h.action.requiredActionChallenge(h.context());
+        assertEquals(1, h.sentCodes.size());
+        assertEquals("alice@example.test", h.authNotes.get(VerifyEmailCodeRequiredAction.NOTE_CHALLENGE_EMAIL));
+        assertEquals(Boolean.TRUE, h.lastAttributes.get(VerifyEmailCodeRequiredAction.ATTR_CODE_ACTIVE));
+        String oldCode = h.sentCodes.get(0);
+
+        // User changes account email in another session; submitting the old code must fail.
+        h.email = "victim@example.test";
+        h.formParams.putSingle(VerifyEmailCodeRequiredAction.PARAM_CODE, oldCode);
+        h.action.processAction(h.context());
+        assertFalse(h.emailVerified);
+        assertFalse(h.succeeded);
+        assertEquals(VerifyEmailCodeRequiredAction.MSG_EMAIL_CHANGED, h.lastErrorKey);
+        assertEquals(Boolean.FALSE, h.lastAttributes.get(VerifyEmailCodeRequiredAction.ATTR_CODE_ACTIVE));
+        assertTrue(h.authNotes.isEmpty());
+        assertLastError(h, VerifyEmailCodeEvents.REASON_EMAIL_CHANGED, oldCode);
+
+        // Re-entering requiredActionChallenge after an email change reissues a code for the new address.
+        h.email = "bob@example.test";
+        h.action.requiredActionChallenge(h.context());
+        assertEquals(2, h.sentCodes.size());
+        assertEquals("bob@example.test", h.authNotes.get(VerifyEmailCodeRequiredAction.NOTE_CHALLENGE_EMAIL));
+        String bobCode = h.sentCodes.get(1);
+
+        // Email changes again while an active challenge exists; challenge reissues even within cooldown.
+        h.email = "carol@example.test";
+        h.action.requiredActionChallenge(h.context());
+        assertEquals(3, h.sentCodes.size());
+        assertEquals("carol@example.test", h.authNotes.get(VerifyEmailCodeRequiredAction.NOTE_CHALLENGE_EMAIL));
+        assertEquals(Boolean.TRUE, h.lastAttributes.get(VerifyEmailCodeRequiredAction.ATTR_CODE_ACTIVE));
+
+        // Requesting a resend after an email change clears the stale challenge and sends to the new address.
+        h.email = "dave@example.test";
+        h.formParams.clear();
+        h.formParams.putSingle(VerifyEmailCodeRequiredAction.PARAM_RESEND, "true");
+        h.action.processAction(h.context());
+        assertEquals(4, h.sentCodes.size());
+        assertEquals("dave@example.test", h.authNotes.get(VerifyEmailCodeRequiredAction.NOTE_CHALLENGE_EMAIL));
+        assertEquals(VerifyEmailCodeRequiredAction.MSG_SENT, h.lastInfoKey);
+        String daveCode = h.sentCodes.get(3);
+
+        h.formParams.clear();
+        h.formParams.putSingle(VerifyEmailCodeRequiredAction.PARAM_CODE, daveCode);
+        h.action.processAction(h.context());
+        assertTrue(h.emailVerified);
+        assertTrue(h.succeeded);
+        assertTrue(h.authNotes.isEmpty());
+        assertFalse(bobCode.isEmpty());
+    }
+
+    @Test
+    void failedSendReleasesHourlySlot() {
+        Map<String, String> config = Map.of(VerifyEmailCodeSettings.MAX_SENDS_PER_HOUR, "1");
+        TestHarness h = new TestHarness(true, false, "alice@example.test", config);
+        h.failNextSend = true;
+        h.action.requiredActionChallenge(h.context());
+        assertTrue(h.sentCodes.isEmpty());
+        assertTrue(h.authNotes.isEmpty());
+        assertEquals(VerifyEmailCodeRequiredAction.MSG_SEND_FAILED, h.lastErrorKey);
+        assertEquals(Boolean.FALSE, h.lastAttributes.get(VerifyEmailCodeRequiredAction.ATTR_CODE_ACTIVE));
+
+        // Retry after mail recovers must succeed because the failed attempt released its slot.
+        h.failNextSend = false;
+        h.action.requiredActionChallenge(h.context());
+        assertEquals(1, h.sentCodes.size());
+        assertEquals(Boolean.TRUE, h.lastAttributes.get(VerifyEmailCodeRequiredAction.ATTR_CODE_ACTIVE));
     }
 
     @Test
@@ -199,6 +282,7 @@ final class VerifyEmailCodeRequiredActionTest {
         noEmail.action.requiredActionChallenge(noEmail.context());
         assertTrue(noEmail.sentCodes.isEmpty());
         assertEquals(VerifyEmailCodeRequiredAction.MSG_MISSING_EMAIL, noEmail.lastErrorKey);
+        assertEquals(Boolean.FALSE, noEmail.lastAttributes.get(VerifyEmailCodeRequiredAction.ATTR_CODE_ACTIVE));
         assertLastError(noEmail, VerifyEmailCodeEvents.REASON_MISSING_EMAIL, null);
 
         TestHarness failingMail = new TestHarness(true, false, "alice@example.test", Map.of());
@@ -206,6 +290,7 @@ final class VerifyEmailCodeRequiredActionTest {
         failingMail.action.requiredActionChallenge(failingMail.context());
         assertTrue(failingMail.authNotes.isEmpty());
         assertEquals(VerifyEmailCodeRequiredAction.MSG_SEND_FAILED, failingMail.lastErrorKey);
+        assertEquals(Boolean.FALSE, failingMail.lastAttributes.get(VerifyEmailCodeRequiredAction.ATTR_CODE_ACTIVE));
         assertLastError(failingMail, VerifyEmailCodeEvents.REASON_SEND_FAILED, null);
     }
 
@@ -222,7 +307,7 @@ final class VerifyEmailCodeRequiredActionTest {
 
     private static final class TestHarness {
         final boolean verifyEmail;
-        final String email;
+        String email;
         final Map<String, String> config;
         final MutableClock clock;
         final InMemorySingleUseStore singleUseStore;
@@ -230,6 +315,7 @@ final class VerifyEmailCodeRequiredActionTest {
         final List<Event> events;
         final Set<String> requiredActions;
         final Map<String, String> authNotes = new HashMap<>();
+        final Map<String, Object> lastAttributes = new HashMap<>();
         final MultivaluedMap<String, String> formParams = new MultivaluedHashMap<>();
         final VerifyEmailCodeRequiredAction action;
 
@@ -377,7 +463,10 @@ final class VerifyEmailCodeRequiredActionTest {
             });
 
             LoginFormsProvider form = proxy(LoginFormsProvider.class, (proxy, method, args) -> switch (method.getName()) {
-                case "setAttribute" -> proxy;
+                case "setAttribute" -> {
+                    lastAttributes.put((String) args[0], args[1]);
+                    yield proxy;
+                }
                 case "setError" -> {
                     lastErrorKey = (String) args[0];
                     lastErrorParams = args.length > 1 ? (Object[]) args[1] : new Object[0];

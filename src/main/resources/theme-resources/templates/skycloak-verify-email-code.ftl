@@ -3,12 +3,14 @@
     <#if section = "header">
         ${msg("verifyEmailCodeTitle")}
     <#elseif section = "form">
-        <p class="instruction">
-            ${msg("verifyEmailCodeInstruction", email!"")}
-        </p>
-        <p class="instruction">
-            ${msg("verifyEmailCodeExpiryInfo", expirationMinutes!10)}
-        </p>
+        <#if codeActive!false>
+            <p class="instruction">
+                ${msg("verifyEmailCodeInstruction", email!"")}
+            </p>
+            <p class="instruction">
+                ${msg("verifyEmailCodeExpiryInfo", expirationMinutes!10)}
+            </p>
+        </#if>
         <form id="kc-verify-email-code-form" class="${properties.kcFormClass!}" action="${url.loginAction}" method="post">
             <div class="${properties.kcFormGroupClass!}">
                 <label for="code" class="${properties.kcLabelClass!}">${msg("verifyEmailCodeLabel")}</label>

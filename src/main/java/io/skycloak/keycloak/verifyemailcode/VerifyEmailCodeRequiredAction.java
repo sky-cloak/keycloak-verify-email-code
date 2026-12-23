@@ -30,9 +30,12 @@ public class VerifyEmailCodeRequiredAction implements RequiredActionProvider {
     static final String PARAM_CODE = "code";
     static final String PARAM_RESEND = "resend";
 
+    static final String NOTE_CHALLENGE_EMAIL = "skycloak-verify-email-code-email";
+
     static final String ATTR_EMAIL = "email";
     static final String ATTR_CODE_LENGTH = "codeLength";
     static final String ATTR_EXPIRATION_MINUTES = "expirationMinutes";
+    static final String ATTR_CODE_ACTIVE = "codeActive";
 
     static final String MSG_MISSING_CODE = "verifyEmailCodeMissing";
     static final String MSG_INVALID_CODE = "verifyEmailCodeInvalid";
@@ -43,6 +46,7 @@ public class VerifyEmailCodeRequiredAction implements RequiredActionProvider {
     static final String MSG_SEND_CAP_REACHED = "verifyEmailCodeSendCapReached";
     static final String MSG_SENT = "verifyEmailCodeSent";
     static final String MSG_MISSING_EMAIL = "verifyEmailCodeMissingEmail";
+    static final String MSG_EMAIL_CHANGED = "verifyEmailCodeEmailChanged";
     static final String MSG_SEND_FAILED = "verifyEmailCodeSendFailed";
 
     @FunctionalInterface
@@ -78,7 +82,9 @@ public class VerifyEmailCodeRequiredAction implements RequiredActionProvider {
 
     @Override
     public void evaluateTriggers(RequiredActionContext context) {
-        if (context.getRealm().isVerifyEmail() && !context.getUser().isEmailVerified()) {
+        if (context.getRealm().isVerifyEmail()
+                && !context.getUser().isEmailVerified()
+                && !isEmailMissing(context.getUser())) {
             context.getUser().addRequiredAction(VerifyEmailCodeRequiredActionFactory.PROVIDER_ID);
         }
     }
@@ -93,7 +99,7 @@ public class VerifyEmailCodeRequiredAction implements RequiredActionProvider {
         VerifyEmailCodeSettings settings = resolveSettings(context);
         if (isEmailMissing(user)) {
             VerifyEmailCodeEvents.error(context.getEvent(), user, VerifyEmailCodeEvents.REASON_MISSING_EMAIL);
-            context.challenge(buildForm(context, settings).setError(MSG_MISSING_EMAIL).createForm(LOGIN_TEMPLATE));
+            context.challenge(buildForm(context, settings, false).setError(MSG_MISSING_EMAIL).createForm(LOGIN_TEMPLATE));
             return;
         }
 
@@ -102,8 +108,14 @@ public class VerifyEmailCodeRequiredAction implements RequiredActionProvider {
         long now = nowEpochSeconds();
         if (existingOpt.isPresent()) {
             CodeChallenge existing = existingOpt.get();
-            if (!existing.isVoid(settings.maxAttempts()) && !existing.isExpired(now)) {
-                context.challenge(buildForm(context, settings).createForm(LOGIN_TEMPLATE));
+            if (!emailMatchesChallenge(authSession, user)) {
+                CodeChallengeSessionStore.clear(authSession);
+                authSession.removeAuthNote(NOTE_CHALLENGE_EMAIL);
+                issueAndSend(context, settings, null, false);
+                return;
+            }
+            if (hasActiveCode(existing, now, settings)) {
+                context.challenge(buildForm(context, settings, true).createForm(LOGIN_TEMPLATE));
                 return;
             }
         }
@@ -120,7 +132,7 @@ public class VerifyEmailCodeRequiredAction implements RequiredActionProvider {
         VerifyEmailCodeSettings settings = resolveSettings(context);
         if (isEmailMissing(user)) {
             VerifyEmailCodeEvents.error(context.getEvent(), user, VerifyEmailCodeEvents.REASON_MISSING_EMAIL);
-            context.challenge(buildForm(context, settings).setError(MSG_MISSING_EMAIL).createForm(LOGIN_TEMPLATE));
+            context.challenge(buildForm(context, settings, false).setError(MSG_MISSING_EMAIL).createForm(LOGIN_TEMPLATE));
             return;
         }
 
@@ -128,24 +140,38 @@ public class VerifyEmailCodeRequiredAction implements RequiredActionProvider {
         CodeChallenge existing = CodeChallengeSessionStore.load(authSession).orElse(null);
         MultivaluedMap<String, String> formData = context.getHttpRequest().getDecodedFormParameters();
 
+        if (existing != null && !emailMatchesChallenge(authSession, user)) {
+            CodeChallengeSessionStore.clear(authSession);
+            authSession.removeAuthNote(NOTE_CHALLENGE_EMAIL);
+            if ("true".equalsIgnoreCase(formData.getFirst(PARAM_RESEND))) {
+                issueAndSend(context, settings, null, true);
+                return;
+            }
+            VerifyEmailCodeEvents.error(context.getEvent(), user, VerifyEmailCodeEvents.REASON_EMAIL_CHANGED);
+            context.challenge(buildForm(context, settings, false).setError(MSG_EMAIL_CHANGED).createForm(LOGIN_TEMPLATE));
+            return;
+        }
+
         if ("true".equalsIgnoreCase(formData.getFirst(PARAM_RESEND))) {
             issueAndSend(context, settings, existing, true);
             return;
         }
 
+        long now = nowEpochSeconds();
         String submittedCode = formData.getFirst(PARAM_CODE);
         if (submittedCode == null || submittedCode.isBlank()) {
             VerifyEmailCodeEvents.error(context.getEvent(), user, VerifyEmailCodeEvents.REASON_MISSING_CODE);
-            context.challenge(buildForm(context, settings).setError(MSG_MISSING_CODE).createForm(LOGIN_TEMPLATE));
+            context.challenge(buildForm(context, settings, hasActiveCode(existing, now, settings))
+                    .setError(MSG_MISSING_CODE)
+                    .createForm(LOGIN_TEMPLATE));
             return;
         }
         if (existing == null) {
             VerifyEmailCodeEvents.error(context.getEvent(), user, VerifyEmailCodeEvents.REASON_EXPIRED);
-            context.challenge(buildForm(context, settings).setError(MSG_EXPIRED).createForm(LOGIN_TEMPLATE));
+            context.challenge(buildForm(context, settings, false).setError(MSG_EXPIRED).createForm(LOGIN_TEMPLATE));
             return;
         }
 
-        long now = nowEpochSeconds();
         VerifyOutcome outcome = existing.verify(submittedCode, now, settings);
         CodeChallengeSessionStore.save(authSession, outcome.challenge());
 
@@ -154,24 +180,25 @@ public class VerifyEmailCodeRequiredAction implements RequiredActionProvider {
                 user.setEmailVerified(true);
                 user.removeRequiredAction(VerifyEmailCodeRequiredActionFactory.PROVIDER_ID);
                 CodeChallengeSessionStore.clear(authSession);
+                authSession.removeAuthNote(NOTE_CHALLENGE_EMAIL);
                 VerifyEmailCodeEvents.verified(context.getEvent(), user);
                 context.success();
             }
             case INVALID_CODE -> {
                 VerifyEmailCodeEvents.error(context.getEvent(), user, VerifyEmailCodeEvents.REASON_INVALID_CODE);
-                context.challenge(buildForm(context, settings).setError(MSG_INVALID_CODE).createForm(LOGIN_TEMPLATE));
+                context.challenge(buildForm(context, settings, true).setError(MSG_INVALID_CODE).createForm(LOGIN_TEMPLATE));
             }
             case MAX_ATTEMPTS -> {
                 VerifyEmailCodeEvents.error(context.getEvent(), user, VerifyEmailCodeEvents.REASON_MAX_ATTEMPTS);
-                context.challenge(buildForm(context, settings).setError(MSG_MAX_ATTEMPTS).createForm(LOGIN_TEMPLATE));
+                context.challenge(buildForm(context, settings, false).setError(MSG_MAX_ATTEMPTS).createForm(LOGIN_TEMPLATE));
             }
             case EXPIRED -> {
                 VerifyEmailCodeEvents.error(context.getEvent(), user, VerifyEmailCodeEvents.REASON_EXPIRED);
-                context.challenge(buildForm(context, settings).setError(MSG_EXPIRED).createForm(LOGIN_TEMPLATE));
+                context.challenge(buildForm(context, settings, false).setError(MSG_EXPIRED).createForm(LOGIN_TEMPLATE));
             }
             case ALREADY_USED -> {
                 VerifyEmailCodeEvents.error(context.getEvent(), user, VerifyEmailCodeEvents.REASON_ALREADY_USED);
-                context.challenge(buildForm(context, settings).setError(MSG_ALREADY_USED).createForm(LOGIN_TEMPLATE));
+                context.challenge(buildForm(context, settings, false).setError(MSG_ALREADY_USED).createForm(LOGIN_TEMPLATE));
             }
         }
     }
@@ -189,7 +216,7 @@ public class VerifyEmailCodeRequiredAction implements RequiredActionProvider {
         if (existing != null && !existing.canResend(now, settings.resendCooldownSeconds())) {
             long waitSeconds = existing.resendAvailableInSeconds(now, settings.resendCooldownSeconds());
             VerifyEmailCodeEvents.error(context.getEvent(), user, VerifyEmailCodeEvents.REASON_COOLDOWN);
-            Response response = buildForm(context, settings)
+            Response response = buildForm(context, settings, hasActiveCode(existing, now, settings))
                     .setError(MSG_COOLDOWN, waitSeconds)
                     .createForm(LOGIN_TEMPLATE);
             context.challenge(response);
@@ -197,10 +224,10 @@ public class VerifyEmailCodeRequiredAction implements RequiredActionProvider {
         }
 
         HourlySendLimiter limiter = new HourlySendLimiter(context.getSession().singleUseObjects(), clock);
-        HourlySendLimiter.Decision decision = limiter.tryConsume(realm.getId(), user.getId(), settings.maxSendsPerHour());
-        if (!decision.allowed()) {
+        HourlySendLimiter.Reservation reservation = limiter.tryReserve(realm.getId(), user.getId(), settings.maxSendsPerHour());
+        if (!reservation.allowed()) {
             VerifyEmailCodeEvents.error(context.getEvent(), user, VerifyEmailCodeEvents.REASON_SEND_CAP_REACHED);
-            Response response = buildForm(context, settings)
+            Response response = buildForm(context, settings, hasActiveCode(existing, now, settings))
                     .setError(MSG_SEND_CAP_REACHED)
                     .createForm(LOGIN_TEMPLATE);
             context.challenge(response);
@@ -212,9 +239,10 @@ public class VerifyEmailCodeRequiredAction implements RequiredActionProvider {
         try {
             emailSender.send(context, plainCode, settings);
         } catch (EmailException e) {
+            limiter.release(reservation.slotKey());
             LOG.warnf(e, "Failed to send verification code email for realm=%s user=%s", realm.getId(), user.getId());
             VerifyEmailCodeEvents.error(context.getEvent(), user, VerifyEmailCodeEvents.REASON_SEND_FAILED);
-            Response response = buildForm(context, settings)
+            Response response = buildForm(context, settings, hasActiveCode(existing, now, settings))
                     .setError(MSG_SEND_FAILED)
                     .createForm(LOGIN_TEMPLATE);
             context.challenge(response);
@@ -222,9 +250,10 @@ public class VerifyEmailCodeRequiredAction implements RequiredActionProvider {
         }
 
         CodeChallengeSessionStore.save(authSession, challenge);
+        authSession.setAuthNote(NOTE_CHALLENGE_EMAIL, user.getEmail());
         VerifyEmailCodeEvents.codeSent(context.getEvent(), user);
 
-        LoginFormsProvider form = buildForm(context, settings);
+        LoginFormsProvider form = buildForm(context, settings, true);
         if (isResend) {
             form.setInfo(MSG_SENT, user.getEmail());
         }
@@ -237,12 +266,29 @@ public class VerifyEmailCodeRequiredAction implements RequiredActionProvider {
         return VerifyEmailCodeSettings.fromConfig(config);
     }
 
-    private static LoginFormsProvider buildForm(RequiredActionContext context, VerifyEmailCodeSettings settings) {
+    private static LoginFormsProvider buildForm(
+            RequiredActionContext context,
+            VerifyEmailCodeSettings settings,
+            boolean codeActive) {
         String email = context.getUser().getEmail() == null ? "" : context.getUser().getEmail();
         return context.form()
                 .setAttribute(ATTR_EMAIL, email)
                 .setAttribute(ATTR_CODE_LENGTH, settings.codeLength())
-                .setAttribute(ATTR_EXPIRATION_MINUTES, VerifyEmailCodeEmail.expirationMinutes(settings.codeTtlSeconds()));
+                .setAttribute(ATTR_EXPIRATION_MINUTES, VerifyEmailCodeEmail.expirationMinutes(settings.codeTtlSeconds()))
+                .setAttribute(ATTR_CODE_ACTIVE, codeActive);
+    }
+
+    private static boolean hasActiveCode(CodeChallenge challenge, long now, VerifyEmailCodeSettings settings) {
+        return challenge != null && !challenge.isVoid(settings.maxAttempts()) && !challenge.isExpired(now);
+    }
+
+    private static boolean emailMatchesChallenge(AuthenticationSessionModel authSession, UserModel user) {
+        String challengeEmail = authSession.getAuthNote(NOTE_CHALLENGE_EMAIL);
+        String currentEmail = user.getEmail();
+        if (challengeEmail == null || challengeEmail.isBlank() || currentEmail == null || currentEmail.isBlank()) {
+            return false;
+        }
+        return challengeEmail.trim().equalsIgnoreCase(currentEmail.trim());
     }
 
     private static boolean isEmailMissing(UserModel user) {

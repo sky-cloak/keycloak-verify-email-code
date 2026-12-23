@@ -23,6 +23,7 @@ final class VerifyEmailCodeEvents {
     static final String REASON_SEND_CAP_REACHED = "send_cap_reached";
     static final String REASON_MISSING_CODE = "missing_code";
     static final String REASON_MISSING_EMAIL = "missing_email";
+    static final String REASON_EMAIL_CHANGED = "email_changed";
     static final String REASON_SEND_FAILED = "send_failed";
 
     private VerifyEmailCodeEvents() {
