@@ -29,11 +29,14 @@ import org.keycloak.forms.login.LoginFormsProvider;
 import org.keycloak.http.HttpRequest;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.KeycloakSessionFactory;
+import org.keycloak.models.KeycloakTransactionManager;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.RequiredActionConfigModel;
 import org.keycloak.models.SingleUseObjectProvider;
 import org.keycloak.models.UserModel;
 import org.keycloak.sessions.AuthenticationSessionModel;
+import org.keycloak.tracing.NoopTracingProvider;
+import org.keycloak.tracing.TracingProvider;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -324,18 +327,34 @@ final class VerifyEmailCodeRequiredActionTest {
                 return defaultValue(method.getReturnType());
             });
 
+            KeycloakTransactionManager transactionManager = proxy(KeycloakTransactionManager.class,
+                    (proxy, method, args) -> defaultValue(method.getReturnType()));
+            TracingProvider tracingProvider = new NoopTracingProvider();
+
+            KeycloakSession[] sessionRef = new KeycloakSession[1];
             KeycloakSessionFactory sessionFactory = proxy(KeycloakSessionFactory.class, (proxy, method, args) -> switch (method.getName()) {
                 case "getProviderFactoriesStream" -> Stream.empty();
+                case "create" -> sessionRef[0];
                 default -> defaultValue(method.getReturnType());
             });
 
             KeycloakSession session = proxy(KeycloakSession.class, (proxy, method, args) -> switch (method.getName()) {
                 case "getKeycloakSessionFactory" -> sessionFactory;
+                case "getTransactionManager" -> transactionManager;
                 case "singleUseObjects" -> singleUseStore;
-                case "getProvider" -> args[0] == EventStoreProvider.class ? eventStore : null;
+                case "getProvider" -> {
+                    if (args[0] == EventStoreProvider.class) {
+                        yield eventStore;
+                    }
+                    if (args[0] == TracingProvider.class) {
+                        yield tracingProvider;
+                    }
+                    yield null;
+                }
                 case "getAllProviders" -> Set.of();
                 default -> defaultValue(method.getReturnType());
             });
+            sessionRef[0] = session;
 
             AuthenticationSessionModel authSession = proxy(AuthenticationSessionModel.class, (proxy, method, args) -> switch (method.getName()) {
                 case "getAuthNote" -> authNotes.get((String) args[0]);
