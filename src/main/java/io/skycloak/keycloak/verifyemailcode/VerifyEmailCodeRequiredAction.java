@@ -45,7 +45,6 @@ public class VerifyEmailCodeRequiredAction implements RequiredActionProvider {
     static final String MSG_COOLDOWN = "verifyEmailCodeCooldown";
     static final String MSG_SEND_CAP_REACHED = "verifyEmailCodeSendCapReached";
     static final String MSG_SENT = "verifyEmailCodeSent";
-    static final String MSG_MISSING_EMAIL = "verifyEmailCodeMissingEmail";
     static final String MSG_EMAIL_CHANGED = "verifyEmailCodeEmailChanged";
     static final String MSG_SEND_FAILED = "verifyEmailCodeSendFailed";
 
@@ -92,16 +91,15 @@ public class VerifyEmailCodeRequiredAction implements RequiredActionProvider {
     @Override
     public void requiredActionChallenge(RequiredActionContext context) {
         UserModel user = context.getUser();
+        if (isEmailMissing(user)) {
+            context.ignore();
+            return;
+        }
         if (user.isEmailVerified()) {
             context.success();
             return;
         }
         VerifyEmailCodeSettings settings = resolveSettings(context);
-        if (isEmailMissing(user)) {
-            VerifyEmailCodeEvents.error(context.getEvent(), user, VerifyEmailCodeEvents.REASON_MISSING_EMAIL);
-            context.challenge(buildForm(context, settings, false).setError(MSG_MISSING_EMAIL).createForm(LOGIN_TEMPLATE));
-            return;
-        }
 
         AuthenticationSessionModel authSession = context.getAuthenticationSession();
         Optional<CodeChallenge> existingOpt = CodeChallengeSessionStore.load(authSession);
@@ -125,16 +123,12 @@ public class VerifyEmailCodeRequiredAction implements RequiredActionProvider {
     @Override
     public void processAction(RequiredActionContext context) {
         UserModel user = context.getUser();
-        if (user.isEmailVerified()) {
+        // Keycloak disallows ignore() during form submission.
+        if (user.isEmailVerified() || isEmailMissing(user)) {
             context.success();
             return;
         }
         VerifyEmailCodeSettings settings = resolveSettings(context);
-        if (isEmailMissing(user)) {
-            VerifyEmailCodeEvents.error(context.getEvent(), user, VerifyEmailCodeEvents.REASON_MISSING_EMAIL);
-            context.challenge(buildForm(context, settings, false).setError(MSG_MISSING_EMAIL).createForm(LOGIN_TEMPLATE));
-            return;
-        }
 
         AuthenticationSessionModel authSession = context.getAuthenticationSession();
         CodeChallenge existing = CodeChallengeSessionStore.load(authSession).orElse(null);

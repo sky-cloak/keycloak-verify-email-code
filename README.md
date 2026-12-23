@@ -23,6 +23,9 @@ When a realm has **Verify email** enabled and an unverified user signs up or sig
 4. On a valid match, the code is consumed (single use), `emailVerified` is set to `true`, the
    required action is removed, and sign-in continues.
 
+If the account has no email address, sign-in continues without sending a code or marking
+the email as verified.
+
 Additional protections:
 
 - Codes expire after a configurable lifetime.
@@ -121,7 +124,7 @@ All visible text comes from message keys in `messages/messages_en.properties` an
   `verifyEmailCodeLabel`, `verifyEmailCodeSubmit`, `verifyEmailCodeResend`
 - Feedback: `verifyEmailCodeMissing`, `verifyEmailCodeInvalid`, `verifyEmailCodeExpired`,
   `verifyEmailCodeMaxAttempts`, `verifyEmailCodeAlreadyUsed`, `verifyEmailCodeCooldown`,
-  `verifyEmailCodeSendCapReached`, `verifyEmailCodeSent`, `verifyEmailCodeMissingEmail`,
+  `verifyEmailCodeSendCapReached`, `verifyEmailCodeSent`,
   `verifyEmailCodeEmailChanged`, `verifyEmailCodeSendFailed`
 - Email: `verifyEmailCodeEmailSubject`, `verifyEmailCodeEmailGreeting`,
   `verifyEmailCodeEmailBody`, `verifyEmailCodeEmailExpiry`
@@ -153,7 +156,6 @@ Possible `reason` values on `VERIFY_EMAIL_ERROR`:
 - `cooldown`
 - `send_cap_reached`
 - `missing_code`
-- `missing_email`
 - `email_changed`
 - `send_failed`
 
