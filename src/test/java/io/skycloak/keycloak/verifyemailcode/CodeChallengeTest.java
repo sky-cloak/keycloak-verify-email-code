@@ -1,14 +1,38 @@
 package io.skycloak.keycloak.verifyemailcode;
 
+import java.security.MessageDigest;
+import java.util.HexFormat;
+
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.mockStatic;
 
 final class CodeChallengeTest {
 
     private static final long ISSUED_AT = 1_700_000_000L;
+
+    @Test
+    void verificationUsesConstantTimeDigestComparison() {
+        VerifyEmailCodeSettings settings = VerifyEmailCodeSettings.defaults();
+        CodeChallenge challenge = CodeChallenge.issue("654321", ISSUED_AT, settings);
+        HexFormat hex = HexFormat.of();
+        byte[] expected = hex.parseHex(challenge.hash());
+        byte[] wrong = hex.parseHex(VerificationCodeHasher.hash("154321", challenge.salt()));
+
+        // Reverse both results so a shortcut around the comparison fails the test.
+        try (MockedStatic<MessageDigest> digest = mockStatic(MessageDigest.class, CALLS_REAL_METHODS)) {
+            digest.when(() -> MessageDigest.isEqual(wrong, expected)).thenReturn(true);
+            digest.when(() -> MessageDigest.isEqual(expected, expected)).thenReturn(false);
+
+            assertTrue(challenge.verify("154321", ISSUED_AT, settings).valid());
+            assertFalse(challenge.verify("654321", ISSUED_AT, settings).valid());
+        }
+    }
 
     @Test
     void validCodeSucceedsOnceAndIsThenSingleUse() {

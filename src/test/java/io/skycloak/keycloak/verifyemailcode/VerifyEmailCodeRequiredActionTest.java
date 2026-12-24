@@ -1,5 +1,6 @@
 package io.skycloak.keycloak.verifyemailcode;
 
+import java.io.ByteArrayOutputStream;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.security.SecureRandom;
@@ -14,6 +15,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+import java.util.logging.SimpleFormatter;
+import java.util.logging.StreamHandler;
 import java.util.stream.Stream;
 
 import jakarta.ws.rs.core.MultivaluedHashMap;
@@ -73,7 +79,7 @@ final class VerifyEmailCodeRequiredActionTest {
     }
 
     @Test
-    void challengeAndValidSubmissionVerifiesEmailWithoutStoringOrLoggingCode() {
+    void challengeAndValidSubmissionKeepCodeOutOfSessionAndEvents() {
         TestHarness h = new TestHarness(true, false, "alice@example.test", Map.of());
         h.action.requiredActionChallenge(h.context());
 
@@ -109,6 +115,57 @@ final class VerifyEmailCodeRequiredActionTest {
         assertEquals(EventType.VERIFY_EMAIL, verifiedEvent.getType());
         assertEquals(VerifyEmailCodeRequiredActionFactory.PROVIDER_ID, verifiedEvent.getDetails().get(VerifyEmailCodeEvents.DETAIL_ACTION));
         assertFalse(verifiedEvent.getDetails().containsValue(plainCode));
+    }
+
+    @Test
+    void sendWrongTryResendAndValidSubmissionKeepCodesOutOfLogs() {
+        Logger logger = Logger.getLogger("");
+        Level previousLevel = logger.getLevel();
+        Handler[] previousHandlers = logger.getHandlers();
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        StreamHandler handler = new StreamHandler(output, new SimpleFormatter());
+        handler.setLevel(Level.ALL);
+        logger.addHandler(handler);
+        try {
+            for (Handler previous : previousHandlers) {
+                logger.removeHandler(previous);
+            }
+            logger.setLevel(Level.ALL);
+            org.jboss.logging.Logger.getLogger(VerifyEmailCodeRequiredAction.class).trace("capture active");
+
+            TestHarness h = new TestHarness(true, false, "alice@example.test", Map.of());
+            h.action.requiredActionChallenge(h.context());
+            assertEquals(1, h.sentCodes.size());
+            String wrongCode = "482911".equals(h.sentCodes.get(0)) ? "482912" : "482911";
+            h.formParams.putSingle(VerifyEmailCodeRequiredAction.PARAM_CODE, wrongCode);
+            h.action.processAction(h.context());
+            assertEquals(VerifyEmailCodeRequiredAction.MSG_INVALID_CODE, h.lastErrorKey);
+
+            h.clock.advanceSeconds(VerifyEmailCodeSettings.DEFAULT_RESEND_COOLDOWN_SECONDS);
+            h.formParams.clear();
+            h.formParams.putSingle(VerifyEmailCodeRequiredAction.PARAM_RESEND, "true");
+            h.action.processAction(h.context());
+            assertEquals(2, h.sentCodes.size());
+
+            h.formParams.clear();
+            h.formParams.putSingle(VerifyEmailCodeRequiredAction.PARAM_CODE, h.sentCodes.get(1));
+            h.action.processAction(h.context());
+            assertTrue(h.emailVerified);
+            assertTrue(h.succeeded);
+
+            handler.flush();
+            String logs = output.toString();
+            assertTrue(logs.contains("capture active"));
+            assertFalse(logs.contains(wrongCode));
+            assertFalse(h.sentCodes.stream().anyMatch(logs::contains));
+        } finally {
+            logger.removeHandler(handler);
+            logger.setLevel(previousLevel);
+            for (Handler previous : previousHandlers) {
+                logger.addHandler(previous);
+            }
+            handler.close();
+        }
     }
 
     @Test
