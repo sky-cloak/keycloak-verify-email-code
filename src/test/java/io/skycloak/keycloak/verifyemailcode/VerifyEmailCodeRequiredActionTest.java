@@ -30,6 +30,7 @@ import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.keycloak.authentication.RequiredActionContext;
 import org.keycloak.email.EmailException;
+import org.keycloak.email.EmailTemplateProvider;
 import org.keycloak.events.Event;
 import org.keycloak.events.EventBuilder;
 import org.keycloak.events.EventStoreProvider;
@@ -453,12 +454,9 @@ final class VerifyEmailCodeRequiredActionTest {
             this.sentCodes = sentCodes;
             this.events = events;
             this.requiredActions = requiredActions;
-            this.action = new VerifyEmailCodeRequiredAction(clock, new SecureRandom(), (ctx, plainCode, settings) -> {
-                if (failNextSend) {
-                    throw new EmailException("smtp down");
-                }
-                sentCodes.add(plainCode);
-            });
+            this.action = new VerifyEmailCodeRequiredAction(clock, new SecureRandom(), (ctx, plainCode, settings) ->
+                    VerifyEmailCodeEmail.send(ctx.getSession(), ctx.getRealm(), ctx.getUser(),
+                            ctx.getAuthenticationSession(), plainCode, settings));
         }
 
         TestHarness newAuthSession() {
@@ -517,11 +515,27 @@ final class VerifyEmailCodeRequiredActionTest {
                 default -> defaultValue(method.getReturnType());
             });
 
+            EmailTemplateProvider emailProvider = proxy(EmailTemplateProvider.class, (proxy, method, args) -> switch (method.getName()) {
+                case "setRealm", "setUser", "setAuthenticationSession" -> proxy;
+                case "send" -> {
+                    if (failNextSend) {
+                        throw new EmailException("smtp down");
+                    }
+                    Map<?, ?> attributes = (Map<?, ?>) args[2];
+                    sentCodes.add((String) attributes.get(VerifyEmailCodeEmail.ATTR_CODE));
+                    yield null;
+                }
+                default -> defaultValue(method.getReturnType());
+            });
+
             KeycloakSession session = proxy(KeycloakSession.class, (proxy, method, args) -> switch (method.getName()) {
                 case "getKeycloakSessionFactory" -> sessionFactory;
                 case "getTransactionManager" -> transactionManager;
                 case "singleUseObjects" -> singleUseStore;
                 case "getProvider" -> {
+                    if (args[0] == EmailTemplateProvider.class) {
+                        yield emailProvider;
+                    }
                     if (args[0] == EventStoreProvider.class) {
                         yield eventStore;
                     }

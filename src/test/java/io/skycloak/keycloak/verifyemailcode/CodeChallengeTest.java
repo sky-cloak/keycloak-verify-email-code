@@ -27,6 +27,7 @@ final class CodeChallengeTest {
         // Reverse both results so a shortcut around the comparison fails the test.
         try (MockedStatic<MessageDigest> digest = mockStatic(MessageDigest.class, CALLS_REAL_METHODS)) {
             digest.when(() -> MessageDigest.isEqual(wrong, expected)).thenReturn(true);
+            digest.when(() -> MessageDigest.isEqual(expected, wrong)).thenReturn(true);
             digest.when(() -> MessageDigest.isEqual(expected, expected)).thenReturn(false);
 
             assertTrue(challenge.verify("154321", ISSUED_AT, settings).valid());
