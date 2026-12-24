@@ -25,7 +25,7 @@ jobs:
       - name: Check release tag
         shell: bash
         run: |
-          version=$(mvn -q -Dstyle.color=never help:evaluate -Dexpression=project.version -DforceStdout)
+          version=$(mvn -q -Dstyle.color=never org.apache.maven.plugins:maven-help-plugin:3.5.1:evaluate -Dexpression=project.version -DforceStdout)
           if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
             echo "::error::Expected tag v$version"
             exit 1
