@@ -1,15 +1,11 @@
 #!/usr/bin/env bash
 #
-# Runs ci/check-release-tag.sh with the right release tag and with wrong ones.
-# Takes the version from the text of pom.xml, not from Maven as the script does, so a version
-# the script reads wrongly fails here and not on release day.
+# Runs ci/check-release-tag.sh with good release tags and with bad ones, so a mistake in the check
+# fails here and not on release day.
 #
 # Usage: ci/check-release-tag-test.sh
 #
 set -euo pipefail
-
-VERSION=$(perl -0777 -ne 'print $1 if m{<artifactId>keycloak-verify-email-code</artifactId>\s*<version>([^<]+)</version>}' pom.xml)
-[[ -n "${VERSION}" ]] || { echo "ERROR: no extension version found in pom.xml" >&2; exit 1; }
 
 # Prints the script's output after a label, or CI would show an expected refusal as an error.
 check() {
@@ -22,6 +18,9 @@ check() {
   echo "PASS: tag '${tag}' gives exit ${rc}: ${output}"
 }
 
-check "v${VERSION}" 0 "Tag v${VERSION} matches the project version"
-check "v${VERSION}.1" 1 "Expected tag v${VERSION}, got 'v${VERSION}.1'"
-check "${VERSION}" 1 "Expected tag v${VERSION}, got '${VERSION}'"
+for tag in "v0.1.3" "v10.20.30"; do
+  check "${tag}" 0 "Tag ${tag} is a release tag"
+done
+for tag in "0.1.3" "v0.1" "v0.1.x" "v0.1.3.4" "v0.2.0-rc.1" "vv0.1.3" ""; do
+  check "${tag}" 1 "Expected a release tag like v0.1.3, got '${tag}'"
+done

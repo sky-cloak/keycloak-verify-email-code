@@ -36,6 +36,9 @@ jobs:
         run: mvn -B -ntp -Dkeycloak.version=${{ matrix.keycloak }} clean verify
       - name: Test the release tag check
         run: ci/check-release-tag-test.sh
+      # The integration tests then run on this jar, and look for its version in the startup log.
+      - name: Build as a release, with a version pom.xml does not have
+        run: ci/build-release.sh v9.8.7 -Dkeycloak.version=${{ matrix.keycloak }}
       - name: Integration tests against real Keycloak ${{ matrix.keycloak }}
         run: ci/verify-email-code-test.sh ${{ matrix.keycloak }}
 
