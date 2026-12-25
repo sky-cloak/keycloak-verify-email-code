@@ -10,6 +10,7 @@
 #   5. Cooldown (resend inside cooldown refused with no email sent)
 #   6. Resend cap (server-wide per-user hourly cap enforced across new sign-in sessions)
 #   7. French locale (login page and email rendered in French, code verified)
+#   8. Startup version (one INFO log line with the extension name and the pom.xml version)
 #
 # Usage: ci/verify-email-code-test.sh [keycloak-version]   (default: 26.8.2)
 # Env:   KC_PORT overrides the host port mapped to Keycloak 8080 (default: 28140).
@@ -68,6 +69,7 @@ ALL_TESTS=(
   "Resend cooldown"
   "Resend cap across sign-in sessions"
   "French locale"
+  "Startup version"
 )
 CURRENT_TEST=""
 PASSED_TESTS=()
@@ -677,6 +679,20 @@ CODE7=$(mh_latest_code 1 6)
 submit_verify_form "${WORK}/j7" "code" "${CODE7}"
 [[ -n "${LAST_CODE}" ]] && [[ "$(get_user_verified "french-user")" == "true" ]] \
   && pass "French flow verified email successfully" || fail "French flow failed verification"
+pass_test
+
+# ---------------------------------------------------------------------------
+# TEST 8: Startup version
+# ---------------------------------------------------------------------------
+begin_test "Startup version"
+POM_VERSION=$(perl -0777 -ne 'print $1 if m{<artifactId>keycloak-verify-email-code</artifactId>\s*<version>([^<]+)</version>}' pom.xml)
+[[ -n "${POM_VERSION}" ]] || fail "no extension version found in pom.xml"
+# Holds one version per startup line, so a missing or repeated line fails too.
+LOGGED_VERSION=$(docker logs "${KC_NAME}" 2>&1 \
+  | sed -n 's/^.* INFO .* keycloak-verify-email-code \([^ ]*\) initialized$/\1/p')
+[[ "${LOGGED_VERSION}" == "${POM_VERSION}" ]] \
+  && pass "one startup log line shows version ${POM_VERSION}" \
+  || fail "expected one startup log line with version ${POM_VERSION}, got '${LOGGED_VERSION}'"
 pass_test
 
 print_summary

@@ -23,13 +23,7 @@ jobs:
         with:
           maven-version: '3.9.9'
       - name: Check release tag
-        shell: bash
-        run: |
-          version=$(mvn -q -Dstyle.color=never org.apache.maven.plugins:maven-help-plugin:3.5.1:evaluate -Dexpression=project.version -DforceStdout)
-          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
-            echo "::error::Expected tag v$version"
-            exit 1
-          fi
+        run: ci/check-release-tag.sh "$GITHUB_REF_NAME"
       - name: Build and test
         run: mvn -B -ntp clean verify
       - name: Publish provider jar

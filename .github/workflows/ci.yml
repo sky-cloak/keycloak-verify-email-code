@@ -34,6 +34,8 @@ jobs:
           maven-version: '3.9.9'
       - name: Build and unit-test (Keycloak ${{ matrix.keycloak }})
         run: mvn -B -ntp -Dkeycloak.version=${{ matrix.keycloak }} clean verify
+      - name: Test the release tag check
+        run: ci/check-release-tag-test.sh
       - name: Integration tests against real Keycloak ${{ matrix.keycloak }}
         run: ci/verify-email-code-test.sh ${{ matrix.keycloak }}
 
