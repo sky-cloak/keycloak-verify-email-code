@@ -10,7 +10,7 @@
 #   5. Cooldown (resend inside cooldown refused with no email sent)
 #   6. Resend cap (server-wide per-user hourly cap enforced across new sign-in sessions)
 #   7. French locale (login page and email rendered in French, code verified)
-#   8. Startup version (one INFO log line with the extension name and the pom.xml version)
+#   8. Startup version (one INFO log line with the extension name and the built jar's version)
 #
 # Usage: ci/verify-email-code-test.sh [keycloak-version]   (default: 26.8.2)
 # Env:   KC_PORT overrides the host port mapped to Keycloak 8080 (default: 28140).
