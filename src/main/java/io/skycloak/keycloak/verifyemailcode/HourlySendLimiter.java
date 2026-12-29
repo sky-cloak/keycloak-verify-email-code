@@ -36,13 +36,9 @@ public final class HourlySendLimiter {
     /**
      * Atomically reserves a send slot for the user inside the one-hour window.
      * Callers should check resend cooldown before calling this method
-     * so refused resends do not consume an hourly send slot.
+     * so refused resends do not consume an hourly send slot, and should
+     * {@link #release(String)} the slot if the send fails.
      */
-    public Decision tryConsume(String realmId, String userId, int maxSendsPerHour) {
-        Reservation reservation = tryReserve(realmId, userId, maxSendsPerHour);
-        return new Decision(reservation.allowed(), reservation.retryAfterSeconds());
-    }
-
     Reservation tryReserve(String realmId, String userId, int maxSendsPerHour) {
         if (maxSendsPerHour <= 0) {
             return new Reservation(true, 0L, null);
@@ -103,9 +99,6 @@ public final class HourlySendLimiter {
         } catch (NumberFormatException ignored) {
             return null;
         }
-    }
-
-    public record Decision(boolean allowed, long retryAfterSeconds) {
     }
 
     record Reservation(boolean allowed, long retryAfterSeconds, String slotKey) {

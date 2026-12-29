@@ -2,6 +2,7 @@ package io.skycloak.keycloak.verifyemailcode;
 
 import java.util.List;
 
+import org.jboss.logging.Logger;
 import org.keycloak.Config;
 import org.keycloak.authentication.RequiredActionFactory;
 import org.keycloak.authentication.RequiredActionProvider;
@@ -18,6 +19,8 @@ public class VerifyEmailCodeRequiredActionFactory implements RequiredActionFacto
 
     public static final String PROVIDER_ID = "skycloak-verify-email-code";
     public static final String DISPLAY_TEXT = "Verify Email by Code (Skycloak)";
+
+    private static final Logger LOG = Logger.getLogger(VerifyEmailCodeRequiredActionFactory.class);
 
     private static final VerifyEmailCodeRequiredAction SINGLETON = new VerifyEmailCodeRequiredAction();
 
@@ -46,7 +49,7 @@ public class VerifyEmailCodeRequiredActionFactory implements RequiredActionFacto
             .property()
             .name(VerifyEmailCodeSettings.RESEND_COOLDOWN_SECONDS)
             .label("Resend cooldown (seconds)")
-            .helpText("Minimum wait between sending verification codes in the same sign-in session.")
+            .helpText("Minimum wait between sending verification codes in the same sign-in session (0 disables the cooldown).")
             .type(ProviderConfigProperty.STRING_TYPE)
             .defaultValue(Integer.toString(VerifyEmailCodeSettings.DEFAULT_RESEND_COOLDOWN_SECONDS))
             .add()
@@ -81,6 +84,7 @@ public class VerifyEmailCodeRequiredActionFactory implements RequiredActionFacto
 
     @Override
     public void init(Config.Scope config) {
+        LOG.infof("%s %s initialized", Version.NAME, Version.VERSION);
     }
 
     @Override

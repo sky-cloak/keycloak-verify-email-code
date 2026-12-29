@@ -79,6 +79,14 @@ To build against a specific Keycloak 26.x version:
 mvn -Dkeycloak.version=26.8.2 clean verify
 ```
 
+### Version
+
+Keycloak logs the extension's version at startup: `keycloak-verify-email-code 0.1.3 initialized`.
+
+- A released jar takes its version from the release tag: tag `v0.1.3` gives `0.1.3`, whatever
+  version `pom.xml` holds. A release tag is `v` followed by three numbers.
+- A build from source shows the version in `pom.xml`.
+
 ## Enable per realm
 
 1. Configure realm SMTP under **Realm settings -> Email**.

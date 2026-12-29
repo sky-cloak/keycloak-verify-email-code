@@ -5,6 +5,7 @@ import java.io.InputStream;
 import java.util.Properties;
 
 final class Version {
+    static final String NAME = "keycloak-verify-email-code";
     static final String RESOURCE_PATH = "/io/skycloak/keycloak/verifyemailcode/version.properties";
     static final String VERSION = loadVersion(RESOURCE_PATH);
 
