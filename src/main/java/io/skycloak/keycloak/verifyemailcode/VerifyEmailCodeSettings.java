@@ -7,6 +7,8 @@ import java.util.Map;
  * Per-realm settings for email verification by code.
  * Every missing, blank or unparseable value falls back to its documented default,
  * and numeric values are clamped to the supported range.
+ * A value of 0 turns off the resend cooldown or the hourly send cap. A negative value for
+ * either of them falls back to its default (60 seconds, 5 sends).
  */
 public record VerifyEmailCodeSettings(
         int codeLength,

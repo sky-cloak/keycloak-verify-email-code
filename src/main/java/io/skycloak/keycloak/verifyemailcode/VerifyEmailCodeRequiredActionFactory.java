@@ -49,7 +49,7 @@ public class VerifyEmailCodeRequiredActionFactory implements RequiredActionFacto
             .property()
             .name(VerifyEmailCodeSettings.RESEND_COOLDOWN_SECONDS)
             .label("Resend cooldown (seconds)")
-            .helpText("Minimum wait between sending verification codes in the same sign-in session.")
+            .helpText("Minimum wait between sending verification codes in the same sign-in session (0 disables the cooldown).")
             .type(ProviderConfigProperty.STRING_TYPE)
             .defaultValue(Integer.toString(VerifyEmailCodeSettings.DEFAULT_RESEND_COOLDOWN_SECONDS))
             .add()
