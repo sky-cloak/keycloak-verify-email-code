@@ -486,8 +486,12 @@ if grep -q 'kc-verify-email-code-form' "${LAST_BODY}"; then
 else
   fail "verify-email-code page not shown after signup"
 fi
+grep -q 'The code expires in 10 minutes.' "${LAST_BODY}" \
+  && pass "code page shows the expiry in minutes" || fail "expiry text missing on code page"
 
 CODE1=$(mh_latest_code 1 6)
+printf '%s\n' "$(mh_latest_message)" | grep -q 'This code expires in 10 minutes and' \
+  && pass "email shows the expiry in minutes" || fail "expiry text missing in email"
 submit_verify_form "${WORK}/j1" "code" "${CODE1}"
 if (( ${#PASSWORD_FIELDS[@]} == 0 )); then
   PASSWORD_ACTION=$(extract_form_action "$(cat "${LAST_BODY}")" "kc-passwd-update-form")
@@ -579,6 +583,10 @@ create_unverified_user "expiry-user" "expiry-user@example.test" "TestPassword123
 mh_clear
 login_to_code_page "${WORK}/j4" "expiry-user" "TestPassword123!" "s4"
 CODE4A=$(mh_latest_code 1 6)
+grep -q 'The code expires in 1 minute\.' "${LAST_BODY}" \
+  && pass "code page shows a single minute" || fail "singular expiry text missing on code page"
+printf '%s\n' "$(mh_latest_message)" | grep -q 'This code expires in 1 minute and' \
+  && pass "email shows a single minute" || fail "singular expiry text missing in email"
 sleep 4
 
 submit_verify_form "${WORK}/j4" "code" "${CODE4A}"
@@ -667,6 +675,8 @@ grep -q 'Vérifiez votre adresse e-mail' "${LAST_BODY}" \
   && pass "login page title rendered in French" || fail "French title missing on login page"
 grep -q 'Code de vérification' "${LAST_BODY}" \
   && pass "code label rendered in French" || fail "French label missing on login page"
+grep -q 'Le code expire dans 10 minutes\.' "${LAST_BODY}" \
+  && pass "expiry rendered in French" || fail "French expiry text missing on login page"
 
 mh_wait_count 1
 FR_MSG=$(mh_latest_message)
@@ -674,6 +684,8 @@ printf '%s\n' "${FR_MSG}" | grep -q 'Votre code de vérification' \
   && pass "email subject rendered in French" || fail "French email subject missing"
 printf '%s\n' "${FR_MSG}" | grep -q 'Bonjour' \
   && pass "email body rendered in French" || fail "French email body missing"
+printf '%s\n' "${FR_MSG}" | grep -q 'Ce code expire dans 10 minutes et' \
+  && pass "email expiry rendered in French" || fail "French email expiry text missing"
 
 CODE7=$(mh_latest_code 1 6)
 submit_verify_form "${WORK}/j7" "code" "${CODE7}"

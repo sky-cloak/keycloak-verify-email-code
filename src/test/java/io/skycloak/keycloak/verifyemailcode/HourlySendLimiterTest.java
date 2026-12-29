@@ -32,7 +32,7 @@ final class HourlySendLimiterTest {
         HourlySendLimiter firstSession = new HourlySendLimiter(store, clock);
 
         for (int i = 0; i < 5; i++) {
-            HourlySendLimiter.Decision d = firstSession.tryConsume("realm-a", "user-1", 5);
+            HourlySendLimiter.Reservation d = firstSession.tryReserve("realm-a", "user-1", 5);
             assertTrue(d.allowed());
             assertEquals(0L, d.retryAfterSeconds());
             clock.advanceSeconds(60);
@@ -40,13 +40,13 @@ final class HourlySendLimiterTest {
 
         // A new limiter instance simulates restarting sign-in in a new authentication session.
         HourlySendLimiter restartedSession = new HourlySendLimiter(store, clock);
-        HourlySendLimiter.Decision blocked = restartedSession.tryConsume("realm-a", "user-1", 5);
+        HourlySendLimiter.Reservation blocked = restartedSession.tryReserve("realm-a", "user-1", 5);
         assertFalse(blocked.allowed());
         assertEquals(3300L, blocked.retryAfterSeconds());
 
         // Advancing past the first send's hour frees one slot.
         clock.advanceSeconds(3300L);
-        HourlySendLimiter.Decision afterWindow = restartedSession.tryConsume("realm-a", "user-1", 5);
+        HourlySendLimiter.Reservation afterWindow = restartedSession.tryReserve("realm-a", "user-1", 5);
         assertTrue(afterWindow.allowed());
     }
 
@@ -69,7 +69,7 @@ final class HourlySendLimiterTest {
                     HourlySendLimiter sessionLimiter = new HourlySendLimiter(store, clock);
                     ready.countDown();
                     start.await();
-                    if (sessionLimiter.tryConsume("realm-a", "user-1", cap).allowed()) {
+                    if (sessionLimiter.tryReserve("realm-a", "user-1", cap).allowed()) {
                         allowed.incrementAndGet();
                     } else {
                         blocked.incrementAndGet();
@@ -96,10 +96,10 @@ final class HourlySendLimiterTest {
         InMemorySingleUseStore store = new InMemorySingleUseStore(clock);
         HourlySendLimiter limiter = new HourlySendLimiter(store, clock);
 
-        assertTrue(limiter.tryConsume("realm-a", "user-1", 1).allowed());
-        assertFalse(limiter.tryConsume("realm-a", "user-1", 1).allowed());
-        assertTrue(limiter.tryConsume("realm-a", "user-2", 1).allowed());
-        assertTrue(limiter.tryConsume("realm-b", "user-1", 1).allowed());
+        assertTrue(limiter.tryReserve("realm-a", "user-1", 1).allowed());
+        assertFalse(limiter.tryReserve("realm-a", "user-1", 1).allowed());
+        assertTrue(limiter.tryReserve("realm-a", "user-2", 1).allowed());
+        assertTrue(limiter.tryReserve("realm-b", "user-1", 1).allowed());
     }
 
     @Test
@@ -109,13 +109,13 @@ final class HourlySendLimiterTest {
         HourlySendLimiter limiter = new HourlySendLimiter(store, clock);
 
         for (int i = 0; i < 10; i++) {
-            assertTrue(limiter.tryConsume("realm-a", "user-1", 0).allowed());
+            assertTrue(limiter.tryReserve("realm-a", "user-1", 0).allowed());
         }
         assertTrue(store.entries.isEmpty());
 
         store.put(HourlySendLimiter.slotKey("realm-a", "user-1", 0), 3600L, Map.of(HourlySendLimiter.NOTE_SENT_AT, "bad"));
-        assertTrue(limiter.tryConsume("realm-a", "user-1", 2).allowed());
-        HourlySendLimiter.Decision blocked = limiter.tryConsume("realm-a", "user-1", 2);
+        assertTrue(limiter.tryReserve("realm-a", "user-1", 2).allowed());
+        HourlySendLimiter.Reservation blocked = limiter.tryReserve("realm-a", "user-1", 2);
         assertFalse(blocked.allowed());
         assertEquals(3600L, blocked.retryAfterSeconds());
     }
