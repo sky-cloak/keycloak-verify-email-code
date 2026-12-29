@@ -89,6 +89,18 @@ final class VerifyEmailCodeRequiredActionFactoryTest {
     }
 
     @Test
+    void helpTextsSayThatZeroDisablesTheSendLimits() {
+        Map<String, ProviderConfigProperty> props = new VerifyEmailCodeRequiredActionFactory().getConfigMetadata()
+                .stream()
+                .collect(Collectors.toMap(ProviderConfigProperty::getName, Function.identity()));
+
+        String cooldown = props.get(VerifyEmailCodeSettings.RESEND_COOLDOWN_SECONDS).getHelpText();
+        String sendCap = props.get(VerifyEmailCodeSettings.MAX_SENDS_PER_HOUR).getHelpText();
+        assertTrue(cooldown.contains("(0 disables the cooldown)"), cooldown);
+        assertTrue(sendCap.contains("(0 disables the cap)"), sendCap);
+    }
+
+    @Test
     void bundlesLoginAndEmailTemplatesAndMatchingEnglishAndFrenchMessages() throws IOException {
         assertResourceExists("theme-resources/templates/" + VerifyEmailCodeRequiredAction.LOGIN_TEMPLATE);
         assertResourceExists("theme-resources/templates/html/" + VerifyEmailCodeEmail.TEMPLATE);
