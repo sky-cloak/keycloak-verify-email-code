@@ -61,8 +61,8 @@ final class VerifyEmailCodeEmail {
         provider.send(SUBJECT_KEY, TEMPLATE, attrs);
     }
 
-    static int expirationMinutes(int codeTtlSeconds) {
-        return Math.max(1, (codeTtlSeconds + 59) / 60);
+    static MessageNumber expirationMinutes(int codeTtlSeconds) {
+        return new MessageNumber(Math.max(1, (codeTtlSeconds + 59) / 60));
     }
 
     static String realmDisplayName(RealmModel realm) {

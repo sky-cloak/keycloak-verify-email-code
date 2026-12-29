@@ -70,16 +70,16 @@ final class VerifyEmailCodeEmailTest {
         assertEquals(VerifyEmailCodeEmail.TEMPLATE, capturedTemplate[0]);
         assertEquals("123456", capturedAttrs[0].get(VerifyEmailCodeEmail.ATTR_CODE));
         assertEquals("Example Realm", capturedAttrs[0].get(VerifyEmailCodeEmail.ATTR_REALM_NAME));
-        assertEquals(10, capturedAttrs[0].get(VerifyEmailCodeEmail.ATTR_EXPIRATION_MINUTES));
+        assertEquals(10, ((MessageNumber) capturedAttrs[0].get(VerifyEmailCodeEmail.ATTR_EXPIRATION_MINUTES)).intValue());
         assertEquals(600, capturedAttrs[0].get(VerifyEmailCodeEmail.ATTR_CODE_TTL_SECONDS));
         assertEquals(true, authSessionSet[0]);
     }
 
     @Test
     void roundsExpirationMinutesUpAndFallsBackToRealmName() {
-        assertEquals(1, VerifyEmailCodeEmail.expirationMinutes(30));
-        assertEquals(2, VerifyEmailCodeEmail.expirationMinutes(61));
-        assertEquals(10, VerifyEmailCodeEmail.expirationMinutes(600));
+        assertEquals(1, VerifyEmailCodeEmail.expirationMinutes(30).intValue());
+        assertEquals(2, VerifyEmailCodeEmail.expirationMinutes(61).intValue());
+        assertEquals(10, VerifyEmailCodeEmail.expirationMinutes(600).intValue());
 
         RealmModel realm = proxy(RealmModel.class, (proxy, method, args) -> switch (method.getName()) {
             case "getDisplayName" -> "   ";
